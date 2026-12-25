@@ -25,6 +25,8 @@
     "test:beta-production-safe": "node --experimental-strip-types scripts/test-beta-production-safe.mjs",
     "test:admin-upload-contract": "node --experimental-strip-types scripts/test-admin-upload-contract.mjs",
     "test:trial-media-access": "node scripts/test-trial-media-access.mjs",
+    "test:playback-session": "node --experimental-strip-types scripts/test-playback-session.mjs",
+    "test:free-sample-and-pricing": "node scripts/test-free-sample-and-pricing.mjs",
     "test:downloads": "node --experimental-strip-types scripts/test-downloads.mjs",
     "test:free-access": "node scripts/test-free-access.mjs",
     "test:whatsapp-community-loop": "node scripts/test-whatsapp-community-loop.mjs",

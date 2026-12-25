@@ -13,8 +13,8 @@ const faqItems = [
     a: "Weekly, like clockwork. About four new drops per month.",
   },
   {
-    q: "Can I cancel anytime?",
-    a: "Yes. One click in your dashboard. You keep access until the end of your paid period.",
+    q: "Does it cost anything?",
+    a: "No. Create a free account and you get every drop, with no card needed.",
   },
   {
     q: "Do I need to be an advanced player?",

@@ -57,7 +57,7 @@ export async function createPreviewAccess(
   const hasFullAccess = Boolean(session?.hasAccess);
 
   if (!hasFullAccess && !content.is_free_preview) {
-    return { ok: false, status: 403, error: "Create a free account to play this drop." };
+    return { ok: false, status: 401, error: "Sign in or create a free account to play this drop." };
   }
 
   const objectPath = storageObjectPath(
@@ -81,7 +81,8 @@ export async function createPreviewAccess(
     ok: true,
     url: signed.signedUrl,
     expiresIn: SIGNED_URL_EXPIRY_SECONDS,
-    gated: !hasFullAccess,
+    // Past the check above, this is a member or the free sample: both play in full.
+    gated: false,
     previewSeconds: null,
   };
 }

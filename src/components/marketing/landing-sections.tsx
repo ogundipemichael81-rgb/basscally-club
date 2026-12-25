@@ -81,7 +81,6 @@ const howItWorksSteps = [
 const whoItsForItems = [
   { id: "who-structure", text: "Self-taught bassists who want structure without a teacher" },
   { id: "who-tiktok", text: "Players who learned the basics on TikTok and are ready to go deeper" },
-  { id: "who-price", text: "Anyone who's tired of paying $20 for a single masterclass" },
   {
     id: "who-global",
     text: "Bassists anywhere on Earth — Africa, UK, US, Asia, Latin America, Europe",
@@ -119,13 +118,6 @@ const socialProofStats = [
   { id: "stat-tiktok-followers", value: "90,000+", label: "TikTok followers" },
   { id: "stat-instagram-followers", value: "10,000+", label: "Instagram followers" },
   { id: "stat-avg-views", value: "20k–400k", label: "Avg. video views" },
-] as const;
-
-const priceComparisonRows = [
-  { id: "compare-masterclass", label: "Typical bass masterclass", price: "$20–$50/mo" },
-  { id: "compare-lesson", label: "One-on-one bass lesson", price: "$40–$80/hr" },
-  { id: "compare-tabs", label: "Bass tab subscription", price: "$10–$15/mo" },
-  { id: "compare-hub", label: "Basscally Hub", price: "$1.50/mo" },
 ] as const;
 
 export function LandingSections() {
@@ -241,42 +233,6 @@ export function LandingSections() {
         </div>
       </MarketingSection>
 
-      <MarketingSection id="why-price">
-        <div className="grid gap-10 lg:grid-cols-2">
-          <div>
-            <SectionLabel>The price</SectionLabel>
-            <h2 className="mb-6 font-[family-name:var(--font-display)] text-[clamp(1.75rem,4vw,2.25rem)] font-bold tracking-tight">
-              Why $1.50?
-            </h2>
-            <p className="mb-5 text-[var(--color-text-muted)]">Because practice shouldn&apos;t cost a meal.</p>
-            <p className="mb-5 text-[var(--color-text-muted)]">
-              Most bass platforms cost $20, $30, $50 a month — gatekeeping serious players behind serious money. We built Basscally Hub for every bassist with internet, anywhere on Earth.
-            </p>
-            <p className="text-[var(--color-text-muted)]">
-              Your trial starts immediately. Your Founding Member price stays locked.
-            </p>
-          </div>
-          <div>
-            <SectionLabel>Price comparison</SectionLabel>
-            <ul className="mt-4 space-y-3">
-              {priceComparisonRows.map((row, i) => (
-                <li
-                  key={row.id}
-                  className={`flex justify-between gap-4 rounded-[var(--radius-md)] border px-4 py-3 text-sm ${
-                    i === priceComparisonRows.length - 1
-                      ? "border-[rgba(255,69,0,0.35)] bg-[var(--color-brand-muted)] text-[var(--color-text)]"
-                      : "border-[var(--color-border)] text-[var(--color-text-muted)]"
-                  }`}
-                >
-                  <span>{row.label}</span>
-                  <span className="font-semibold">{row.price}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      </MarketingSection>
-
       <MarketingSection id="faq">
         <SectionLabel>Questions</SectionLabel>
         <h2 className="font-[family-name:var(--font-display)] text-[clamp(1.75rem,4vw,2.25rem)] font-bold tracking-tight">
@@ -293,7 +249,7 @@ export function LandingSections() {
             Start practicing.
           </h2>
           <p className="mx-auto mt-4 max-w-lg text-lg text-[var(--color-text-muted)]">
-            For less than a coffee, get a new bass practice drop every week.
+            Get a new bass practice drop every week, free.
           </p>
           <ButtonLink
             href={routes.join}

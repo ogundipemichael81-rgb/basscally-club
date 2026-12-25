@@ -55,6 +55,14 @@ export class MetronomeEngine {
     this.restart();
   }
 
+  /**
+   * Once routed, the track is only heard while the context runs, even with the clicks off.
+   * Phones suspend it after a call or in the background, so wake it on every play.
+   */
+  wake() {
+    if (this.context && this.context.state !== "running") this.context.resume().catch(() => undefined);
+  }
+
   setEnabled(enabled: boolean) {
     this.enabled = enabled;
     this.restart();

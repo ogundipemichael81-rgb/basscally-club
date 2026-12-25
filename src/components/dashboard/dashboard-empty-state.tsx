@@ -73,8 +73,8 @@ export function DashboardEmptyState({ upcomingTargetIso, upcoming }: Props) {
                 <dd className="text-sm text-[var(--color-text-muted)]">Release rhythm</dd>
               </div>
               <div>
-                <dt className="font-[family-name:var(--font-display)] text-2xl font-black">$1.50</dt>
-                <dd className="text-sm text-[var(--color-text-muted)]">Founding price</dd>
+                <dt className="font-[family-name:var(--font-display)] text-2xl font-black">Free</dt>
+                <dd className="text-sm text-[var(--color-text-muted)]">Full Hub access</dd>
               </div>
             </dl>
           </section>

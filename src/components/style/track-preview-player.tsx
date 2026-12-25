@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { AudioLinkError, DropAudioSession, LINK_TIMEOUT_MS } from "@/lib/audio/drop-audio-session";
 import { PREVIEW_MAX_SECONDS } from "@/lib/constants";
+import { reportPlaybackError } from "@/lib/playback/report-playback-error";
 import { routes } from "@/lib/routes";
 import type { StylePageTrack } from "@/lib/style/types";
 import { cn } from "@/lib/utils";
@@ -26,73 +28,64 @@ function difficultyVariant(
 }
 
 export function TrackPreviewPlayer({ track, unlockHref }: Props) {
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const sessionRef = useRef<DropAudioSession | null>(null);
   const gatedRef = useRef(true);
   const previewLimitRef = useRef(PREVIEW_MAX_SECONDS);
   const [state, setState] = useState<PlayerState>("idle");
   const [error, setError] = useState<string | undefined>();
   const [isGated, setIsGated] = useState(true);
 
-  const stopPlayback = useCallback(() => {
-    const audio = audioRef.current;
-    if (audio) {
-      audio.pause();
-      audio.currentTime = 0;
-    }
+  useEffect(() => () => {
+    sessionRef.current?.dispose();
+    sessionRef.current = null;
   }, []);
 
-  useEffect(() => {
-    return () => stopPlayback();
-  }, [stopPlayback]);
-
-  const handleTimeUpdate = () => {
-    const audio = audioRef.current;
-    if (!audio || !gatedRef.current) return;
-    if (audio.currentTime >= previewLimitRef.current) {
-      audio.pause();
-      setState("paywall");
-    }
+  const fetchPreviewLink = async () => {
+    const res = await fetch(routes.api.contentPreview(track.id), { cache: "no-store", signal: AbortSignal.timeout(LINK_TIMEOUT_MS) });
+    const json = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      url?: string;
+      expiresIn?: number;
+      gated?: boolean;
+      previewSeconds?: number;
+    };
+    if (!res.ok || !json.url) throw new AudioLinkError(json.error || "Could not load preview.", res.status);
+    gatedRef.current = Boolean(json.gated);
+    previewLimitRef.current = json.previewSeconds ?? PREVIEW_MAX_SECONDS;
+    setIsGated(gatedRef.current);
+    return { url: json.url, expiresInSeconds: json.expiresIn ?? 3600 };
   };
 
-  const handlePlay = async () => {
+  // Created on the first tap, because a style page lists many tracks.
+  const createSession = () => {
+    const session = new DropAudioSession({
+      createAudio: () => new Audio(),
+      fetchLink: fetchPreviewLink,
+      onState: (nextState, message) => {
+        setError(message);
+        setState(nextState === "loading" || nextState === "playing" ? nextState : "idle");
+      },
+      onReport: (report) => reportPlaybackError(track.id, report),
+    });
+    const { audio } = session;
+    audio.ontimeupdate = () => {
+      if (audio.paused || !gatedRef.current || audio.currentTime < previewLimitRef.current) return;
+      session.pause();
+      session.seek(0);
+      setState("paywall");
+    };
+    audio.onended = () => setState(gatedRef.current ? "paywall" : "idle");
+    return session;
+  };
+
+  const handlePlay = () => {
+    const session = (sessionRef.current ??= createSession());
     if (state === "playing") {
-      stopPlayback();
-      setState("idle");
+      session.pause();
+      session.seek(0);
       return;
     }
-
-    setError(undefined);
-    setState("loading");
-
-    try {
-      const res = await fetch(routes.api.contentPreview(track.id));
-      const json = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        url?: string;
-        gated?: boolean;
-        previewSeconds?: number;
-      };
-
-      if (!res.ok || !json.url) {
-        throw new Error(json.error || "Could not load preview.");
-      }
-
-      gatedRef.current = Boolean(json.gated);
-      previewLimitRef.current = json.previewSeconds ?? PREVIEW_MAX_SECONDS;
-      setIsGated(gatedRef.current);
-
-      stopPlayback();
-      const audio = new Audio(json.url);
-      audioRef.current = audio;
-      audio.onended = () => setState(gatedRef.current ? "paywall" : "idle");
-      audio.ontimeupdate = handleTimeUpdate;
-
-      await audio.play();
-      setState("playing");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load preview.");
-      setState("idle");
-    }
+    void session.play();
   };
 
   return (
@@ -146,12 +139,12 @@ export function TrackPreviewPlayer({ track, unlockHref }: Props) {
               type="button"
               size="sm"
               variant="secondary"
-              disabled={state === "loading"}
+              disabled={state === "loading" && !error}
               onClick={handlePlay}
               aria-pressed={state === "playing"}
             >
               {state === "loading"
-                ? "Loading…"
+                ? (error ? "Try again" : "Loading…")
                 : state === "playing"
                   ? "Pause preview"
                   : "Play 30s preview"}

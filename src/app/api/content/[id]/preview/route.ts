@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 type Props = { params: Promise<{ id: string }> };
 
 /**
- * Gated 30-second preview for visitors; full playback when membership is active.
+ * Members can play every published drop; visitors only the one marked as the free sample.
  */
 export async function GET(_request: Request, { params }: Props) {
   const { id } = await params;

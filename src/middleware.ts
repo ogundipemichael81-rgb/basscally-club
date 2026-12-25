@@ -23,6 +23,11 @@ function isAuthedApiPath(pathname: string) {
   return pathname.startsWith("/api/content/");
 }
 
+/** Open to visitors: the route itself only gives them the drop marked as the free sample. */
+function isSamplePlaybackRequest(request: NextRequest) {
+  return request.method === "GET" && /^\/api\/content\/[^/]+\/preview$/.test(request.nextUrl.pathname);
+}
+
 function isAdminApiPath(pathname: string) {
   return pathname.startsWith("/api/admin");
 }
@@ -131,7 +136,7 @@ export async function middleware(request: NextRequest) {
   const needsMemberAuth =
     isMemberPath(pathname) ||
     isAdminPath(pathname) ||
-    isAuthedApiPath(pathname) ||
+    (isAuthedApiPath(pathname) && !isSamplePlaybackRequest(request)) ||
     isAdminApiPath(pathname);
 
   if (!needsMemberAuth) {

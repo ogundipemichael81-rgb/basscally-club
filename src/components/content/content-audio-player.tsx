@@ -1,16 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { WhatsAppCommunityCard } from "@/components/community/whatsapp-community-card";
 import { Button } from "@/components/ui/button";
 import { trackAnalyticsEvent } from "@/lib/analytics/client-events";
+import { AudioLinkError, DropAudioSession, LINK_TIMEOUT_MS, type AudioLink, type DropAudioState } from "@/lib/audio/drop-audio-session";
 import type { PracticeTrack } from "@/lib/content/queries";
 import { loadBeatMap, type BeatMap } from "@/lib/metronome/beat-schedule";
 import { MetronomeEngine } from "@/lib/metronome/metronome-engine";
+import { reportPlaybackError } from "@/lib/playback/report-playback-error";
 import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
-type PlayerState = "idle" | "loading" | "playing" | "paused" | "error";
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5] as const;
 
 type Props = {
@@ -18,6 +19,8 @@ type Props = {
   title: string;
   practiceSequence?: PracticeTrack[];
   className?: string;
+  /** Fetch the audio only once the player is near the screen, for pages where most people scroll past. */
+  loadWhenVisible?: boolean;
 };
 
 function formatTime(seconds: number): string {
@@ -27,28 +30,61 @@ function formatTime(seconds: number): string {
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
-function applyPlaybackSpeed(audio: HTMLAudioElement, speed: number) {
-  audio.playbackRate = speed;
-  // Modern browsers expose preservesPitch; older Safari versions use the WebKit name.
-  audio.preservesPitch = true;
-  (audio as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
+async function fetchAudioLink(contentId: string): Promise<AudioLink> {
+  const res = await fetch(routes.api.contentPreview(contentId), { cache: "no-store", signal: AbortSignal.timeout(LINK_TIMEOUT_MS) });
+  const json = (await res.json().catch(() => ({}))) as { error?: string; url?: string; expiresIn?: number };
+  if (!res.ok || !json.url) throw new AudioLinkError(json.error || "Could not load audio.", res.status);
+  return { url: json.url, expiresInSeconds: json.expiresIn ?? 3600 };
 }
 
-export function ContentAudioPlayer({ contentId, title, practiceSequence = [], className }: Props) {
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [state, setState] = useState<PlayerState>("idle");
+export function ContentAudioPlayer({ contentId, title, practiceSequence = [], className, loadWhenVisible = false }: Props) {
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const sessionRef = useRef<DropAudioSession | null>(null);
+  const [state, setState] = useState<DropAudioState>("idle");
   const [error, setError] = useState<string | undefined>();
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [sourceLoaded, setSourceLoaded] = useState(false);
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(1);
   const [practiceComplete, setPracticeComplete] = useState(false);
   const [beatMap, setBeatMap] = useState<BeatMap | null>(null);
   const [metronomeOn, setMetronomeOn] = useState(false);
   const metronomeRef = useRef<MetronomeEngine | null>(null);
 
-  const stopPlayback = useCallback(() => audioRef.current?.pause(), []);
-  useEffect(() => () => stopPlayback(), [stopPlayback]);
+  useEffect(() => {
+    const session = new DropAudioSession({
+      createAudio: () => new Audio(),
+      fetchLink: () => fetchAudioLink(contentId),
+      onState: (nextState, message) => {
+        setState(nextState);
+        setError(message);
+      },
+      onReport: (report) => reportPlaybackError(contentId, report),
+    });
+    const { audio } = session;
+    audio.ontimeupdate = () => setCurrentTime(audio.currentTime);
+    audio.onloadedmetadata = () => setDuration(audio.duration);
+    audio.onended = () => {
+      setPracticeComplete(true);
+      trackAnalyticsEvent("practice_completed", { contentId });
+    };
+    sessionRef.current = session;
+    let observer: IntersectionObserver | undefined;
+    if (loadWhenVisible && sectionRef.current) {
+      observer = new IntersectionObserver((entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer?.disconnect();
+        void session.prepare();
+      }, { rootMargin: "200px" });
+      observer.observe(sectionRef.current);
+    } else {
+      void session.prepare();
+    }
+    return () => {
+      observer?.disconnect();
+      session.dispose();
+      sessionRef.current = null;
+    };
+  }, [contentId, loadWhenVisible]);
 
   // Beat maps come from the automatic builder (storage), else ship with the app; a drop
   // without a verified map simply has no metronome.
@@ -68,84 +104,49 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
     };
   }, [contentId]);
 
-  const attachAudio = useCallback((audio: HTMLAudioElement) => {
-    audio.ontimeupdate = () => setCurrentTime(audio.currentTime);
-    audio.onloadedmetadata = () => setDuration(audio.duration);
-    audio.onended = () => {
-      setState("idle");
-      setPracticeComplete(true);
-      trackAnalyticsEvent("practice_completed", { contentId });
-    };
-    audio.onerror = () => {
-      setError("Could not play this drop.");
-      setState("error");
-    };
-  }, [contentId]);
-
-  const ensureSource = async (): Promise<HTMLAudioElement> => {
-    if (audioRef.current && sourceLoaded) return audioRef.current;
-    const res = await fetch(routes.api.contentPreview(contentId));
-    const json = (await res.json().catch(() => ({}))) as { error?: string; url?: string };
-    if (!res.ok || !json.url) throw new Error(json.error || "Could not load audio.");
-    stopPlayback();
-    const audio = new Audio();
-    // CORS mode lets the metronome route this audio through its AudioContext.
-    if (metronomeRef.current) audio.crossOrigin = "anonymous";
-    audio.src = json.url;
-    applyPlaybackSpeed(audio, speed);
-    attachAudio(audio);
-    audioRef.current = audio;
-    setSourceLoaded(true);
-    return audio;
-  };
-
-  const handlePlayPause = async () => {
-    setError(undefined);
+  // No awaits before session.play(): Safari only allows sound started directly by the tap.
+  const handlePlayPause = () => {
+    const session = sessionRef.current;
+    if (!session) return;
     if (state === "playing") {
-      stopPlayback();
-      setState("paused");
+      session.pause();
       trackAnalyticsEvent("practice_paused", { contentId });
       return;
     }
-    setState("loading");
-    try {
-      const audio = await ensureSource();
-      if (practiceComplete) {
-        if (duration > 0 && audio.currentTime >= duration) {
-          audio.currentTime = 0;
-          setCurrentTime(0);
-        }
-        setPracticeComplete(false);
-      }
-      if (metronomeOn && metronomeRef.current) await metronomeRef.current.attach(audio);
-      await audio.play();
-      setState("playing");
-      trackAnalyticsEvent(state === "paused" ? "practice_resumed" : "practice_started", { contentId, speed });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not play audio.");
-      setState("error");
+    if (practiceComplete) {
+      // Playing an ended track starts it from the beginning.
+      if (session.audio.ended) setCurrentTime(0);
+      setPracticeComplete(false);
     }
+    const engine = metronomeRef.current;
+    engine?.wake();
+    if (metronomeOn && engine) {
+      // A metronome fault must not stop the track.
+      engine.attach(session.audio).catch(() => {
+        engine.setEnabled(false);
+        setMetronomeOn(false);
+      });
+    }
+    trackAnalyticsEvent(state === "paused" ? "practice_resumed" : "practice_started", { contentId, speed });
+    void session.play();
   };
 
   const handleSeek = (value: number) => {
-    const audio = audioRef.current;
+    const audio = sessionRef.current?.audio;
     if (!audio || !Number.isFinite(audio.duration)) return;
-    audio.currentTime = value;
+    sessionRef.current?.seek(value);
     setCurrentTime(value);
     trackAnalyticsEvent("practice_seeked", { contentId, seconds: Math.round(value) });
   };
 
   const skip = (seconds: number) => {
-    const audio = audioRef.current;
+    const audio = sessionRef.current?.audio;
     if (!audio || !Number.isFinite(audio.duration)) return;
     handleSeek(Math.max(0, Math.min(audio.duration, audio.currentTime + seconds)));
   };
 
   const changeSpeed = (nextSpeed: (typeof SPEEDS)[number]) => {
-    const audio = audioRef.current;
-    if (audio) {
-      applyPlaybackSpeed(audio, nextSpeed);
-    }
+    sessionRef.current?.setSpeed(nextSpeed);
     setSpeed(nextSpeed);
     trackAnalyticsEvent("practice_speed_changed", { contentId, speed: nextSpeed });
     trackAnalyticsEvent(`practice_speed_${String(nextSpeed).replace(".", "")}`, { contentId });
@@ -158,7 +159,7 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
     setMetronomeOn(nextOn);
     trackAnalyticsEvent(nextOn ? "metronome_on" : "metronome_off", { contentId });
     try {
-      if (nextOn && audioRef.current) await engine.attach(audioRef.current);
+      if (nextOn && sessionRef.current) await engine.attach(sessionRef.current.audio);
       engine.setEnabled(nextOn);
     } catch (err) {
       engine.setEnabled(false);
@@ -177,17 +178,17 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
 
   return (
-    <section className={cn("content-audio-player basscally-depth-card rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 sm:p-6", className)} aria-label="Practice audio player">
+    <section ref={sectionRef} className={cn("content-audio-player basscally-depth-card rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-5 sm:p-6", className)} aria-label="Practice audio player">
       <div className="flex flex-wrap items-center gap-4">
-        <Button type="button" variant="primary" size="sm" className="min-w-[7rem]" disabled={state === "loading"} onClick={handlePlayPause} aria-pressed={state === "playing"} aria-label={state === "playing" ? "Pause" : "Play"}>
-          {state === "loading" ? "Loading…" : state === "playing" ? "Pause" : "Play"}
+        <Button type="button" variant="primary" size="sm" className="min-w-[7rem]" disabled={state === "loading" && !error} onClick={handlePlayPause} aria-pressed={state === "playing"} aria-label={state === "playing" ? "Pause" : state === "loading" && error ? "Try again" : "Play"}>
+          {state === "loading" ? (error ? "Try again" : "Loading…") : state === "playing" ? "Pause" : "Play"}
         </Button>
         <div className="min-w-0 flex-1"><p className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">Now practising</p><p className="truncate font-[family-name:var(--font-display)] text-base font-bold">{title}</p></div>
       </div>
 
-      <div className="mt-5"><label className="sr-only" htmlFor={`scrub-${contentId}`}>Seek audio position</label><input id={`scrub-${contentId}`} type="range" min={0} max={duration || 0} step={0.1} value={Math.min(currentTime, duration || 0)} disabled={!sourceLoaded || duration <= 0} onChange={(e) => handleSeek(Number(e.target.value))} className="h-2 w-full cursor-pointer appearance-none rounded-full bg-[var(--color-surface-raised)] accent-[var(--color-brand)] disabled:opacity-40" style={{ background: `linear-gradient(to right, var(--color-brand) ${progress}%, var(--color-surface-raised) ${progress}%)` }} aria-label="Scrub bar" /><div className="mt-2 flex justify-between font-[family-name:var(--font-mono)] text-xs text-[var(--color-text-dim)]"><span>{formatTime(currentTime)}</span><span>{formatTime(duration)}</span></div></div>
+      <div className="mt-5"><label className="sr-only" htmlFor={`scrub-${contentId}`}>Seek audio position</label><input id={`scrub-${contentId}`} type="range" min={0} max={duration || 0} step={0.1} value={Math.min(currentTime, duration || 0)} disabled={duration <= 0} onChange={(e) => handleSeek(Number(e.target.value))} className="h-2 w-full cursor-pointer appearance-none rounded-full bg-[var(--color-surface-raised)] accent-[var(--color-brand)] disabled:opacity-40" style={{ background: `linear-gradient(to right, var(--color-brand) ${progress}%, var(--color-surface-raised) ${progress}%)` }} aria-label="Scrub bar" /><div className="mt-2 flex justify-between font-[family-name:var(--font-mono)] text-xs text-[var(--color-text-dim)]"><span>{formatTime(currentTime)}</span><span>{formatTime(duration)}</span></div></div>
 
-      <div className="mt-5 flex flex-wrap gap-2" aria-label="Practice navigation"><Button type="button" variant="secondary" size="sm" disabled={!sourceLoaded} onClick={() => skip(-10)}>Back 10s</Button><Button type="button" variant="secondary" size="sm" disabled={!sourceLoaded} onClick={() => skip(10)}>Forward 10s</Button><Button type="button" variant="ghost" size="sm" disabled={!previous} onClick={() => previous && goToTrack(previous, "previous_track_clicked")}>Previous</Button><Button type="button" variant="ghost" size="sm" disabled={!next} onClick={() => next && goToTrack(next, "next_track_clicked")}>Next</Button></div>
+      <div className="mt-5 flex flex-wrap gap-2" aria-label="Practice navigation"><Button type="button" variant="secondary" size="sm" disabled={duration <= 0} onClick={() => skip(-10)}>Back 10s</Button><Button type="button" variant="secondary" size="sm" disabled={duration <= 0} onClick={() => skip(10)}>Forward 10s</Button>{practiceSequence.length > 0 ? <><Button type="button" variant="ghost" size="sm" disabled={!previous} onClick={() => previous && goToTrack(previous, "previous_track_clicked")}>Previous</Button><Button type="button" variant="ghost" size="sm" disabled={!next} onClick={() => next && goToTrack(next, "next_track_clicked")}>Next</Button></> : null}</div>
 
       <fieldset className="mt-5"><legend className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">Speed — pitch preserved</legend><div className="mt-2 flex flex-wrap gap-2">{SPEEDS.map((option) => <Button key={option} type="button" variant={speed === option ? "primary" : "secondary"} size="sm" onClick={() => changeSpeed(option)} aria-pressed={speed === option}>{option}×</Button>)}</div></fieldset>
       {beatMap ? (

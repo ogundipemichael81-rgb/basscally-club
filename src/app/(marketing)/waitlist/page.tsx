@@ -20,8 +20,7 @@ export default function WaitlistPage() {
           Join the Basscally Hub waitlist
         </h1>
         <p className="mt-4 text-lg text-[var(--color-text-muted)]">
-          Founding member spots are limited. Get notified when the next window opens and be first
-          in line for $1.50/month practice drops.
+          Get notified when new practice drops land, or create a free account and start now.
         </p>
       </div>
 

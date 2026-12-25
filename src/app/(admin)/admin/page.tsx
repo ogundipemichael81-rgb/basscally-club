@@ -1,5 +1,6 @@
 import { requireAdminPage } from "@/lib/admin/auth";
 import { AdminMetricsDashboard } from "@/components/admin/admin-metrics-dashboard";
+import { AdminPlaybackProblems } from "@/components/admin/admin-playback-problems";
 import { getAdminMetricsSnapshot } from "@/lib/admin/metrics/queries";
 import type { Metadata } from "next";
 import type { AdminMetricsSnapshot } from "@/lib/admin/metrics/queries";
@@ -39,5 +40,10 @@ export default async function AdminMetricsPage() {
     metrics = fallbackMetrics();
   }
 
-  return <AdminMetricsDashboard metrics={metrics} />;
+  return (
+    <>
+      <AdminMetricsDashboard metrics={metrics} />
+      <AdminPlaybackProblems />
+    </>
+  );
 }
