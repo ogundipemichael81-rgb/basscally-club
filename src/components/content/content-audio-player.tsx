@@ -43,8 +43,6 @@ type Props = {
   sample?: boolean;
 };
 
-const SAMPLE_MILESTONE_SECONDS = 30;
-
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
   const mins = Math.floor(seconds / 60);
@@ -95,7 +93,7 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
     const settled = new Settled();
     const log = new PracticeLog(
       sample
-        ? { milestone: { seconds: SAMPLE_MILESTONE_SECONDS, reached: () => trackAnalyticsEvent("sample_30s", { contentId }) } }
+        ? {}
         : { send: (snapshot) => sendPractice(contentId, snapshot), hidden: () => document.visibilityState === "hidden" },
     );
     settledRef.current = settled;
@@ -139,6 +137,7 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
       onTime: setCurrentTime,
       onEnded: () => {
         log.ended();
+        if (sample) trackAnalyticsEvent("sample_finished", { contentId });
         setPracticeComplete(true);
         trackAnalyticsEvent("practice_completed", { contentId });
       },

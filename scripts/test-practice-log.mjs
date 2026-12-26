@@ -55,10 +55,8 @@ test("a laptop asleep overnight adds minutes at most, and a restored page starts
   const t = setup(); t.log.setPlaying(true); t.wait(10); t.jump(8 * 3600); t.log.setPlaying(false); t.log.close(); assert.equal(t.last().activeSeconds, 130);
   const u = setup(); u.log.setPlaying(true); u.wait(5); u.log.close(); u.log.setPlaying(true); u.wait(5); u.log.close(); assert.equal(u.sent.length, 2);
 });
-test("opening a drop without playing sends nothing; the sample milestone fires once", () => {
+test("opening a drop without playing sends nothing", () => {
   const t = setup(); t.log.seeked(); t.log.tempoChanged("tap"); t.log.close(); assert.equal(t.sent.length, 0);
-  let reached = 0; const u = setup({ send: undefined, milestone: { seconds: 30, reached: () => { reached += 1; } } });
-  u.log.setPlaying(true); u.wait(25); assert.equal(reached, 0); u.wait(60); u.log.ended(); u.log.setPlaying(true); u.wait(60); u.log.close(); assert.equal(reached, 1);
 });
 test("a burst of changes is one event, and leaving does not lose it", () => {
   const runs = []; const settled = new Settled(); for (let i = 0; i < 9; i += 1) settled.run("speed", () => runs.push(i)); settled.run("seek", () => runs.push("s"));

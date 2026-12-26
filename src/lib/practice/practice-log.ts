@@ -26,8 +26,6 @@ export type PracticeSnapshot = {
 type Options = {
   /** May be called again for the same id, with later totals. */
   send?: (snapshot: PracticeSnapshot) => void;
-  /** Called once when this much has been played since the page opened. */
-  milestone?: { seconds: number; reached: () => void };
   /** True while the page is out of sight, when it may be closed without notice. */
   hidden?: () => boolean;
   now?: () => number;
@@ -77,8 +75,6 @@ export class PracticeLog {
   private lastSent = "";
   private lastSentAt = 0;
   private countInPending = false;
-  private totalMs = 0;
-  private milestoneReached = false;
 
   constructor(options: Options) {
     this.options = options;
@@ -183,12 +179,6 @@ export class PracticeLog {
     const ms = Math.min(Math.max(0, at - this.countedAt), MAX_GAP_MS);
     this.countedAt = at;
     if (ms === 0) return;
-    this.totalMs += ms;
-    const { milestone } = this.options;
-    if (milestone && !this.milestoneReached && this.totalMs >= milestone.seconds * 1000) {
-      this.milestoneReached = true;
-      milestone.reached();
-    }
     const session = this.session;
     if (!session) return;
     session.activeMs += ms;
