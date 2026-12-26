@@ -26,6 +26,7 @@
     "test:admin-upload-contract": "node --experimental-strip-types scripts/test-admin-upload-contract.mjs",
     "test:trial-media-access": "node scripts/test-trial-media-access.mjs",
     "test:sound-check": "node --experimental-strip-types scripts/test-sound-check.mjs",
+    "test:metronome-admin": "node --experimental-strip-types scripts/test-metronome-admin.mjs",
     "test:tempo": "node --experimental-strip-types scripts/test-tempo.mjs",
     "test:practice-player": "node --experimental-strip-types scripts/test-practice-player.mjs",
     "test:playback-session": "node --experimental-strip-types scripts/test-playback-session.mjs",

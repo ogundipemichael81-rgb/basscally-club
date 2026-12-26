@@ -1,8 +1,9 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { logAdminAudit } from "@/lib/admin/audit";
 import { requireAdminApi } from "@/lib/admin/auth";
 import { verifyUploadedAudioObject } from "@/lib/admin/content/audio-upload";
+import { startMetronomeBuilder } from "@/lib/admin/content/metronome";
 import { resolvePublishState } from "@/lib/admin/content/publish";
 import { getAdminContentById, softDeleteAdminContent, updateAdminContent } from "@/lib/admin/content/queries";
 import { parseContentFields, validatePublishRequirements } from "@/lib/admin/content/schema";
@@ -36,6 +37,7 @@ export async function PATCH(request: Request, { params }: Props) {
   const publish = resolvePublishState(parsed.data);
   try {
     await updateAdminContent({ id, fields: parsed.data, publish, audioStorageKey, coverImageUrl });
+    if (audioStorageKey) after(startMetronomeBuilder);
     await logAdminAudit(auth.session, { action: "content.update", entityType: "content", entityId: id, metadata: { status: publish.status, title: parsed.data.title } });
     revalidatePath("/admin/content"); revalidatePath("/dashboard"); revalidatePath(`/c/${id}`);
     return NextResponse.json({ ok: true, id, status: publish.status });

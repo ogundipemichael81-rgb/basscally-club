@@ -20,6 +20,7 @@ import type { AdminContentDetail, StyleOption } from "@/lib/admin/content/querie
 import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
+import { trueAudioFilename } from "@/lib/admin/content/audio-mime";
 import { localDateTimeToUtcIso, validateScheduledFor } from "@/lib/admin/content/schedule";
 
 type PublishAction = (typeof PUBLISH_ACTIONS)[number];
@@ -108,11 +109,12 @@ export function AdminContentForm({ mode, styles, initial }: Props) {
 
   const uploadAudioDirectly = async (): Promise<string | null> => {
     if (!audioFile) return null;
+    const filename = trueAudioFilename(audioFile.name, new Uint8Array(await audioFile.slice(0, 16).arrayBuffer()));
     setProgress("Authorizing upload...");
     const authorization = await fetch("/api/admin/content/upload-authorize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filename: audioFile.name, size: audioFile.size, contentType: audioFile.type || null, contentId: initial?.id }),
+      body: JSON.stringify({ filename, size: audioFile.size, contentType: filename === audioFile.name ? audioFile.type || null : null, contentId: initial?.id }),
     });
     const details = (await authorization.json().catch(() => ({}))) as {
       error?: string;
@@ -237,7 +239,7 @@ export function AdminContentForm({ mode, styles, initial }: Props) {
                 Drop audio here
               </span>
               <span className="mt-2 text-sm text-[var(--color-text-muted)]">
-                MP3 or WAV. Max 50MB. Private storage. Signed downloads only.
+                MP3 or WAV, up to 50MB. The metronome is prepared automatically after you save.
               </span>
               {audioFile ? (
                 <span className="mt-3 text-sm text-[var(--color-success)]">

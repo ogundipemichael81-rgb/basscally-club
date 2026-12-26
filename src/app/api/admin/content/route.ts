@@ -1,8 +1,9 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { logAdminAudit } from "@/lib/admin/audit";
 import { requireAdminApi } from "@/lib/admin/auth";
 import { verifyUploadedAudioObject } from "@/lib/admin/content/audio-upload";
+import { startMetronomeBuilder } from "@/lib/admin/content/metronome";
 import { resolvePublishState } from "@/lib/admin/content/publish";
 import { createAdminContent } from "@/lib/admin/content/queries";
 import { parseContentFields, validatePublishRequirements } from "@/lib/admin/content/schema";
@@ -42,6 +43,7 @@ export async function POST(request: Request) {
   try {
     const created = await createAdminContent({ id: contentId, fields: parsed.data, publish, audioStorageKey, coverImageUrl, adminUserId: auth.session.userId });
     await logAdminAudit(auth.session, { action: "content.create", entityType: "content", entityId: created.id, metadata: { status: publish.status, title: parsed.data.title } });
+    after(startMetronomeBuilder);
     revalidatePath("/admin/content"); revalidatePath("/dashboard"); revalidatePath(`/c/${created.id}`);
     return NextResponse.json({ ok: true, id: created.id, status: publish.status });
   } catch (error) {

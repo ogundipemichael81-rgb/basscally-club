@@ -3,7 +3,7 @@
   python builder.py plan                 # which drops need a map (stdlib only, fast)
   python builder.py build [--dry-run] [--only <content id>] [--force]
 
-For every published or scheduled drop with audio, the builder compares the audio's
+For every draft, scheduled or published drop with audio, the builder compares the audio's
 storage eTag with the eTag recorded in that drop's map in the `beat-maps` bucket. A new
 drop, replaced audio or a new map version triggers a build: download the audio (read
 only), verify its size and MD5, run the pinned Beat This! model, choose the beats by
@@ -59,7 +59,7 @@ class Supabase:
 
     def drops(self):
         query = urllib.parse.urlencode({'select': 'id,title,status,audio_storage_key',
-                                        'audio_storage_key': 'not.is.null', 'status': 'in.(published,scheduled)',
+                                        'audio_storage_key': 'not.is.null', 'status': 'in.(draft,published,scheduled)',
                                         'order': 'created_at.asc'})
         return self.json('GET', f'/rest/v1/content?{query}')
 
@@ -130,6 +130,7 @@ def needs_build(drop, audio, current, force=False):
     if current is None: return 'new drop'
     if current.get('version') != BUILDER_MAP_VERSION: return 'new map version'
     if current.get('audioEtag') != audio['etag']: return 'audio replaced'
+    if current.get('requestedBpm') != current.get('answeredBpm'): return 'tempo corrected'
     if 'playback' not in current: return COPY_ONLY
     return None
 
@@ -158,6 +159,17 @@ def load_tracker(checkpoint):
     from beat_this.inference import File2Beats
     return File2Beats(checkpoint_path=str(path), device='cpu')
 
+def label(drop):
+    """How a drop is named in the logs, which are public: no title before it is published."""
+    return drop['id'][:8] + (f" {drop['title'][:40]!r}" if drop.get('status') == 'published' else ' (not published yet)')
+
+def save_map(db, drop, record):
+    """Keep a correction made while this drop was building: the next run answers it."""
+    seen, latest = drop.get('current') or {}, db.current_map(drop['id']) or {}
+    if latest.get('requestedBpm') != seen.get('requestedBpm'): record = {**record, 'requestedBpm': latest.get('requestedBpm')}
+    db.upload_map(drop['id'], record)
+    return record
+
 def build_one(db, get_tracker, drop, dry_run):
     import soundfile as sf
     audio = drop['audio']
@@ -177,12 +189,22 @@ def build_one(db, get_tracker, drop, dry_run):
             if not dry_run: db.upload_playback(drop['id'], audio['etag'], compact)
         if drop['reason'] == COPY_ONLY:
             record = {**drop['current'], 'playback': playback}
-            if not dry_run: db.upload_map(drop['id'], record)
-            return record
-        from verify import choose_beats, compact_map
+            return record if dry_run else save_map(db, drop, record)
+        from verify import beats_at_tempo, choose_beats, compact_map
         raw_beats, _ = get_tracker()(str(target))
-        method, beats, report = choose_beats(x, sr, raw_beats)
         duration = len(x)/sr
+        # A correction belongs to the audio it was made for, so replaced audio starts afresh.
+        current = drop.get('current') or {}
+        requested = current.get('requestedBpm') if current.get('audioEtag') == audio['etag'] else None
+        method, beats, report = None, [], {}
+        if requested:
+            method, beats = beats_at_tempo(x, sr, raw_beats, requested)
+            if method is None and drop['reason'] == 'tempo corrected':
+                print(f"{drop['id'][:8]} {requested} BPM does not fit the audio: kept as it was", flush=True)
+                record = {**current, 'answeredBpm': requested, 'requestFailed': True, 'playback': playback}
+                return record if dry_run else save_map(db, drop, record)
+        corrected = method is not None
+        if not corrected: method, beats, report = choose_beats(x, sr, raw_beats)
     if method:
         record = compact_map(drop['id'], sha, audio['etag'], duration, method, beats)
         summary = f"metronome ON {record['medianBpm']} BPM, {len(beats)} beats, {method}"
@@ -191,10 +213,10 @@ def build_one(db, get_tracker, drop, dry_run):
                   'status': 'unverified', 'reason': report.get('reason'), 'beats': []}
         summary = f"no metronome: {report.get('reason')}"
     record['playback'] = playback
+    if requested: record.update(requestedBpm=requested, answeredBpm=requested, requestFailed=not corrected)
     worst = ', '.join(f"{k} {v['worst_ms']:.1f}ms {'pass' if v['pass'] else 'fail'}" for k, v in report.get('candidates', {}).items())
-    print(f"{drop['id'][:8]} {drop['title'][:40]!r} ({drop['reason']}): {summary}" + (f" [{worst}]" if worst else ''), flush=True)
-    if not dry_run: db.upload_map(drop['id'], record)
-    return record
+    print(f"{label(drop)} ({drop['reason']}): {summary}" + (f" [{worst}]" if worst else ''), flush=True)
+    return record if dry_run else save_map(db, drop, record)
 
 def main(argv=None):
     p = argparse.ArgumentParser()
@@ -207,7 +229,7 @@ def main(argv=None):
     db = Supabase(os.environ.get('SUPABASE_URL') or os.environ.get('NEXT_PUBLIC_SUPABASE_URL'),
                   os.environ.get('SUPABASE_SERVICE_ROLE_KEY'))
     work = plan(db, args.only, args.force)
-    for w in work: print(f"todo {w['id'][:8]} {w['title'][:40]!r}: {w['reason']}")
+    for w in work: print(f"todo {label(w)}: {w['reason']}")
     print(f"{len(work)} drop(s) need work", flush=True)
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f: f.write(f"has_work={'true' if work else 'false'}\n")

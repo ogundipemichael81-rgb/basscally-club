@@ -7,6 +7,8 @@ const eslintConfig = defineConfig([
   ...nextTs,
   // Override default ignores of eslint-config-next.
   globalIgnores([
+    // Third-party library, shipped unchanged.
+    "public/audio-engine/**",
     // Default ignores of eslint-config-next:
     ".next/**",
     "out/**",

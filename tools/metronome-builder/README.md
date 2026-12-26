@@ -30,3 +30,16 @@ Local run (from this folder, with the research venv):
 Equivalence (2026-11-21): a dry run over all 8 live drops reproduced the approved,
 listening-tested maps in `public/beat-maps/` exactly, every field and every beat.
 Timing at playback speeds is separate: see the acoustic timing lab (research branch).
+
+## Starting it straight away
+
+Saving a drop with new audio, or correcting a tempo, asks GitHub to run this workflow at
+once. That needs `GITHUB_BUILDER_TOKEN` in the site's environment: a fine-grained token for
+this repository only, with Actions set to "Read and write". Without it nothing breaks: the
+schedule picks the work up.
+
+## Correcting a tempo
+
+The drop's admin page stores `requestedBpm` in its map. The next run places clicks at that
+tempo using the audio, applies the same checks, and sets `answeredBpm`. If they do not line
+up, the old beats stay and `requestFailed` is set. A correction ends when the audio is replaced.

@@ -2,8 +2,9 @@ name: Metronome builder
 
 # Builds a verified metronome map for each new or replaced drop and publishes it to the
 # Supabase `beat-maps` bucket. See tools/metronome-builder/README.md.
-# This repository is public, so its logs are public: the builder never prints secrets or
-# signed URLs, and audio is never uploaded as an artifact.
+# The site starts it when audio is uploaded or a tempo is corrected; the schedule is the backup.
+# This repository is public, so its logs are public: the builder never prints secrets,
+# signed URLs or unpublished titles, and audio is never uploaded as an artifact.
 
 on:
   schedule:

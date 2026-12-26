@@ -31,6 +31,9 @@ class BuilderTests(unittest.TestCase):
         self.assertEqual(builder.needs_build({}, AUDIO, None), 'new drop')
         self.assertEqual(builder.needs_build({}, {**AUDIO, 'etag': 'new'}, current), 'audio replaced')
         self.assertEqual(builder.needs_build({}, AUDIO, {**current, 'version': 'old'}), 'new map version')
+        self.assertEqual(builder.needs_build({}, AUDIO, {**current, 'requestedBpm': 90}), 'tempo corrected')
+        self.assertIsNone(builder.needs_build({}, AUDIO, {**current, 'requestedBpm': 90, 'answeredBpm': 90}))
+        self.assertEqual(builder.needs_build({}, AUDIO, {**current, 'requestedBpm': None, 'answeredBpm': 90}), 'tempo corrected')
         self.assertIsNone(builder.needs_build({}, None, None))  # audio not uploaded yet
         self.assertEqual(builder.needs_build({}, AUDIO, current, force=True), 'forced')
         # A failed ("no metronome") record for the same audio is not retried every run.
@@ -81,16 +84,52 @@ class BuilderTests(unittest.TestCase):
                     def download_audio(self, path, target): shutil.copy(wav, target)
                     def upload_playback(self, cid, tag, file):
                         saved['tag'] = tag; saved['mp3'] = builder.is_mp3(file); saved['audio'], _ = sf.read(file, always_2d=True); saved['size'] = os.path.getsize(file)
+                    def current_map(self, cid): return {'beats': [1, 2], 'requestedBpm': 90}  # corrected meanwhile
                     def upload_map(self, cid, record): saved['map'] = record
                 def no_model(): raise AssertionError('the model must not run for a copy')
                 drop = {'id': ID, 'title': 't', 'reason': builder.COPY_ONLY, 'current': {'beats': [1, 2]},
                         'audio': {'path': 'drops/x/audio.mp3', 'size': os.path.getsize(wav), 'etag': etag}}
                 builder.build_one(Db(), no_model, drop, False)
                 self.assertTrue(saved['mp3'], label); self.assertEqual(saved['tag'], etag)
-                self.assertEqual(saved['map'], {'beats': [1, 2], 'playback': 'copy'})
+                self.assertEqual(saved['map'], {'beats': [1, 2], 'playback': 'copy', 'requestedBpm': 90})
                 self.assertEqual(len(saved['audio']), len(x))
                 for t in ticks: self.assertLess(abs(int(np.argmax(np.abs(saved['audio'][t*sr-2000:t*sr+2000, 0]) > .4)) - 2000), 45, label)
                 self.assertLess(saved['size'], os.path.getsize(wav)/4)
+
+    def test_unpublished_titles_stay_out_of_the_public_log(self):
+        self.assertIn('Secret', builder.label({'id': ID, 'title': 'Secret', 'status': 'published'}))
+        for status in ('draft', 'scheduled', None): self.assertNotIn('Secret', builder.label({'id': ID, 'title': 'Secret', 'status': status}))
+
+    def test_tempo_correction(self):
+        """A kick at 120 BPM whose map says 60: corrected, refused, reset, and dropped with new audio."""
+        sr = 44100; t = np.arange(int(sr*.2))/sr
+        kick = .7*np.sin(2*np.pi*(50*t + 70*(1 - np.exp(-t*30))/30))*np.exp(-t*14); truth = np.arange(.5, 29, .5)
+        x = np.zeros((30*sr, 2), 'float32')
+        for b in truth: i = int(b*sr); x[i:i + len(kick)] += kick[:, None].astype('float32')
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = os.path.join(tmp, 'a.wav'); sf.write(wav, x, sr)
+            with open(wav, 'rb') as f: etag = hashlib.md5(f.read()).hexdigest()
+            old = {'version': verify.MAP_VERSION, 'audioEtag': etag, 'medianBpm': 60.0, 'beats': [float(b) for b in truth[::2]], 'playback': 'copy'}
+            def run(current, reason='tempo corrected', found=truth[::2]):
+                saved = {}
+                class Db:
+                    def download_audio(self, path, target): shutil.copy(wav, target)
+                    def upload_playback(self, *a): pass
+                    def current_map(self, cid): return current
+                    def upload_map(self, cid, record): saved.update(record)
+                builder.build_one(Db(), lambda: lambda path: (list(found), []), {'id': ID, 'title': 't', 'reason': reason, 'current': current,
+                                  'audio': {'path': 'drops/x/audio.wav', 'size': os.path.getsize(wav), 'etag': etag}}, False)
+                self.assertIsNone(builder.needs_build({}, {'etag': etag}, saved), 'answered once, not on every run')
+                return saved
+            fixed = run({**old, 'requestedBpm': 120})
+            self.assertAlmostEqual(fixed['medianBpm'], 120, delta=.5); self.assertFalse(fixed['requestFailed'])
+            for b in fixed['beats']: self.assertLess(min(abs(truth - b)), .02)
+            refused = run({**old, 'requestedBpm': 97})
+            self.assertTrue(refused['requestFailed']); self.assertEqual(refused['beats'], old['beats'])
+            reset = run({**old, 'requestedBpm': None, 'answeredBpm': 97}, found=truth)
+            self.assertNotIn('requestedBpm', reset); self.assertAlmostEqual(reset['medianBpm'], 120, delta=.5)
+            replaced = run({**old, 'audioEtag': 'before', 'requestedBpm': 97, 'answeredBpm': 97}, 'audio replaced')
+            self.assertNotIn('requestedBpm', replaced)
 
     def test_compact_map_shape_matches_player_contract(self):
         beats = [0.5 + 0.5*i for i in range(10)]

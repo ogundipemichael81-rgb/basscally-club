@@ -59,6 +59,28 @@ def no_kick_evaluate(times, envs, beats, raw, rows):
     ok = bool(follows_model and on_attacks and whole_ok)
     return {**rows, 'decided_by': 'model_tiebreak'}, abs(summary['whole']['best_shift_ms']), ok
 
+def grid_candidates(times, envs, duration, start, period, t0, t1):
+    fit = refine_grid(times, envs, start, period, t0 - period/2, t1 + period/2)
+    a, b = fit['a'], fit['b']
+    steady = a + b*np.arange(np.ceil((t0 - period*.5 - a)/b), np.floor((min(t1 + period*.5, duration - .05) - a)/b) + 1)
+    path = dp_beats(times, .7*envs['low'] + .3*envs['all'], b, start=max(0., t0 - period*.5), end=min(duration - .05, t1 + period*.5))
+    return b, steady[steady >= .02], path
+
+def beats_at_tempo(audio, sr, raw_beats, bpm):
+    """Beats at a tempo the admin gave, placed by the audio and held to the same checks."""
+    duration = len(audio)/sr; raw = np.asarray(raw_beats, dtype=float); period = 60/bpm
+    t0, t1 = (float(raw[0]), float(raw[-1])) if len(raw) >= 8 else (0., duration)
+    times, envs = calibrated_envelopes(audio, sr)
+    _, steady, path = grid_candidates(times, envs, duration, t0, period, t0, t1)
+    for name, beats in (('steady', steady), ('dp_path', path)):
+        if len(beats) < 8 or abs(60/float(np.median(np.diff(beats)))/bpm - 1) > .02: continue
+        if evaluate(times, envs, beats, raw if len(raw) else None)[2]: return f'corrected_{name}', beats
+    # Double time: the extra clicks go halfway between beats that already passed.
+    base_method, base, _ = choose_beats(audio, sr, raw_beats)
+    if base_method and abs(120/float(np.median(np.diff(base)))/bpm - 1) <= .02:
+        return 'corrected_double', np.sort(np.concatenate([base, (base[:-1] + base[1:])/2]))
+    return None, np.array([])
+
 def choose_beats(audio, sr, raw_beats):
     """Returns (chosen method or None, beats, report). audio: float32 (samples, channels)."""
     duration = len(audio)/sr
@@ -66,16 +88,11 @@ def choose_beats(audio, sr, raw_beats):
     report = {'detector_bias_s': detector_bias(sr), 'pass_shift_ms': PASS_SHIFT_MS, 'duration_s': duration}
     if len(raw) < 8: return None, np.array([]), {**report, 'reason': 'model found fewer than 8 beats'}
     times, envs = calibrated_envelopes(audio, sr)  # self-calibrated at this sample rate
-    env = .7*envs['low'] + .3*envs['all']  # kick/bass lead; other attacks help
     rough, _ = regularize_beats(raw, duration); rough = np.array(rough)
     period = float(np.median(np.diff(rough))); t0, t1 = float(rough[0]), float(rough[-1])
     # Candidate A: one steady tempo, tempo and phase refined against the audio.
-    fit = refine_grid(times, envs, float(rough[0]), period, t0 - period/2, t1 + period/2)
-    a, b = fit['a'], fit['b']
-    steady = a + b*np.arange(np.ceil((t0 - period*.5 - a)/b), np.floor((min(t1 + period*.5, duration - .05) - a)/b) + 1)
-    steady = steady[steady >= .02]
     # Candidate B: DP beat path following the real hits (gradual drift / re-phasing).
-    path = dp_beats(times, env, b, start=max(0., t0 - period*.5), end=min(duration - .05, t1 + period*.5))
+    b, steady, path = grid_candidates(times, envs, duration, float(rough[0]), period, t0, t1)
     results = {}
     for name, beats in (('steady', steady), ('dp_path', path)):
         rows, worst, ok = evaluate(times, envs, beats, raw)
