@@ -5,9 +5,11 @@ import { WhatsAppCommunityCard } from "@/components/community/whatsapp-community
 import { Button } from "@/components/ui/button";
 import { trackAnalyticsEvent } from "@/lib/analytics/client-events";
 import { AudioLinkError, DropAudioSession, LINK_TIMEOUT_MS, type AudioLink, type DropAudioState } from "@/lib/audio/drop-audio-session";
+import { downloadWithProgress } from "@/lib/audio/download";
 import type { PracticeTrack } from "@/lib/content/queries";
 import { loadBeatMap, type BeatMap } from "@/lib/metronome/beat-schedule";
-import { MetronomeEngine } from "@/lib/metronome/metronome-engine";
+import { PracticeEngine } from "@/lib/metronome/practice-engine";
+import { PracticePlayer, type MetronomeState } from "@/lib/metronome/practice-player";
 import { reportPlaybackError } from "@/lib/playback/report-playback-error";
 import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
@@ -37,9 +39,21 @@ async function fetchAudioLink(contentId: string): Promise<AudioLink> {
   return { url: json.url, expiresInSeconds: json.expiresIn ?? 3600 };
 }
 
+/** The whole file, for the metronome. Tries the link the player already has, then a new one. */
+async function fetchTrack(contentId: string, url: string | null, onProgress: (percent: number) => void): Promise<ArrayBuffer> {
+  if (url) {
+    try {
+      return await downloadWithProgress(url, onProgress);
+    } catch {
+      // The link may have expired: carry on with a new one.
+    }
+  }
+  return downloadWithProgress((await fetchAudioLink(contentId)).url, onProgress);
+}
+
 export function ContentAudioPlayer({ contentId, title, practiceSequence = [], className, loadWhenVisible = false }: Props) {
   const sectionRef = useRef<HTMLElement | null>(null);
-  const sessionRef = useRef<DropAudioSession | null>(null);
+  const playerRef = useRef<PracticePlayer | null>(null);
   const [state, setState] = useState<DropAudioState>("idle");
   const [error, setError] = useState<string | undefined>();
   const [currentTime, setCurrentTime] = useState(0);
@@ -47,27 +61,44 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(1);
   const [practiceComplete, setPracticeComplete] = useState(false);
   const [beatMap, setBeatMap] = useState<BeatMap | null>(null);
-  const [metronomeOn, setMetronomeOn] = useState(false);
-  const metronomeRef = useRef<MetronomeEngine | null>(null);
+  const [metronome, setMetronome] = useState<MetronomeState>("off");
+  const [metronomeProgress, setMetronomeProgress] = useState(0);
+  const [metronomeError, setMetronomeError] = useState<string | undefined>();
 
   useEffect(() => {
-    const session = new DropAudioSession({
-      createAudio: () => new Audio(),
-      fetchLink: () => fetchAudioLink(contentId),
+    const player = new PracticePlayer({
+      createSession: (events) => {
+        const session = new DropAudioSession({
+          createAudio: () => new Audio(),
+          fetchLink: () => fetchAudioLink(contentId),
+          onState: events.onState,
+          onReport: (report) => reportPlaybackError(contentId, report),
+        });
+        session.audio.onended = events.onEnded;
+        return session;
+      },
+      createEngine: (beats, events, trackSeconds) => new PracticeEngine({ beats, trackSeconds, ...events }),
+      fetchTrack: (url) => fetchTrack(contentId, url, setMetronomeProgress),
       onState: (nextState, message) => {
         setState(nextState);
         setError(message);
       },
+      onMetronome: (nextState, message) => {
+        setMetronome(nextState);
+        setMetronomeError(message);
+      },
+      onTime: setCurrentTime,
+      onEnded: () => {
+        setPracticeComplete(true);
+        trackAnalyticsEvent("practice_completed", { contentId });
+      },
       onReport: (report) => reportPlaybackError(contentId, report),
     });
+    const { session } = player;
     const { audio } = session;
-    audio.ontimeupdate = () => setCurrentTime(audio.currentTime);
+    audio.ontimeupdate = () => setCurrentTime(player.position);
     audio.onloadedmetadata = () => setDuration(audio.duration);
-    audio.onended = () => {
-      setPracticeComplete(true);
-      trackAnalyticsEvent("practice_completed", { contentId });
-    };
-    sessionRef.current = session;
+    playerRef.current = player;
     let observer: IntersectionObserver | undefined;
     if (loadWhenVisible && sectionRef.current) {
       observer = new IntersectionObserver((entries) => {
@@ -81,8 +112,8 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
     }
     return () => {
       observer?.disconnect();
-      session.dispose();
-      sessionRef.current = null;
+      player.dispose();
+      playerRef.current = null;
     };
   }, [contentId, loadWhenVisible]);
 
@@ -94,78 +125,54 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
       .then((map) => {
         if (cancelled) return;
         setBeatMap(map);
-        metronomeRef.current = map ? new MetronomeEngine(map.beats) : null;
+        if (map) playerRef.current?.setBeats(map.beats, map.durationSeconds);
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
-      metronomeRef.current?.dispose();
-      metronomeRef.current = null;
     };
-  }, [contentId]);
+  }, [contentId, loadWhenVisible]);
 
-  // No awaits before session.play(): Safari only allows sound started directly by the tap.
+  // No awaits before player.play(): browsers may only allow sound started directly by the tap.
   const handlePlayPause = () => {
-    const session = sessionRef.current;
-    if (!session) return;
+    const player = playerRef.current;
+    if (!player) return;
     if (state === "playing") {
-      session.pause();
+      player.pause();
       trackAnalyticsEvent("practice_paused", { contentId });
       return;
     }
     if (practiceComplete) {
       // Playing an ended track starts it from the beginning.
-      if (session.audio.ended) setCurrentTime(0);
+      if (player.session.audio.ended) setCurrentTime(0);
       setPracticeComplete(false);
     }
-    const engine = metronomeRef.current;
-    engine?.wake();
-    if (metronomeOn && engine) {
-      // A metronome fault must not stop the track.
-      engine.attach(session.audio).catch(() => {
-        engine.setEnabled(false);
-        setMetronomeOn(false);
-      });
-    }
     trackAnalyticsEvent(state === "paused" ? "practice_resumed" : "practice_started", { contentId, speed });
-    void session.play();
+    player.play();
   };
 
   const handleSeek = (value: number) => {
-    const audio = sessionRef.current?.audio;
-    if (!audio || !Number.isFinite(audio.duration)) return;
-    sessionRef.current?.seek(value);
-    setCurrentTime(value);
+    if (duration <= 0) return;
+    playerRef.current?.seek(value);
     trackAnalyticsEvent("practice_seeked", { contentId, seconds: Math.round(value) });
   };
 
   const skip = (seconds: number) => {
-    const audio = sessionRef.current?.audio;
-    if (!audio || !Number.isFinite(audio.duration)) return;
-    handleSeek(Math.max(0, Math.min(audio.duration, audio.currentTime + seconds)));
+    const player = playerRef.current;
+    if (player) handleSeek(Math.max(0, Math.min(duration, player.position + seconds)));
   };
 
   const changeSpeed = (nextSpeed: (typeof SPEEDS)[number]) => {
-    sessionRef.current?.setSpeed(nextSpeed);
+    playerRef.current?.setSpeed(nextSpeed);
     setSpeed(nextSpeed);
     trackAnalyticsEvent("practice_speed_changed", { contentId, speed: nextSpeed });
     trackAnalyticsEvent(`practice_speed_${String(nextSpeed).replace(".", "")}`, { contentId });
   };
 
-  const toggleMetronome = async () => {
-    const engine = metronomeRef.current;
-    if (!engine) return;
-    const nextOn = !metronomeOn;
-    setMetronomeOn(nextOn);
+  const toggleMetronome = () => {
+    const nextOn = metronome === "off";
     trackAnalyticsEvent(nextOn ? "metronome_on" : "metronome_off", { contentId });
-    try {
-      if (nextOn && sessionRef.current) await engine.attach(sessionRef.current.audio);
-      engine.setEnabled(nextOn);
-    } catch (err) {
-      engine.setEnabled(false);
-      setMetronomeOn(false);
-      setError(err instanceof Error ? err.message : "Could not start the metronome.");
-    }
+    void playerRef.current?.setMetronome(nextOn);
   };
 
   const currentIndex = practiceSequence.findIndex((track) => track.id === contentId);
@@ -193,12 +200,13 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
       <fieldset className="mt-5"><legend className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">Speed — pitch preserved</legend><div className="mt-2 flex flex-wrap gap-2">{SPEEDS.map((option) => <Button key={option} type="button" variant={speed === option ? "primary" : "secondary"} size="sm" onClick={() => changeSpeed(option)} aria-pressed={speed === option}>{option}×</Button>)}</div></fieldset>
       {beatMap ? (
         <div className="mt-5 flex flex-wrap items-center gap-3">
-          <Button type="button" variant={metronomeOn ? "primary" : "secondary"} size="sm" onClick={toggleMetronome} aria-pressed={metronomeOn}>
-            {metronomeOn ? "Metronome on" : "Metronome off"}
+          <Button type="button" variant={metronome === "off" ? "secondary" : "primary"} size="sm" onClick={toggleMetronome} aria-pressed={metronome !== "off"}>
+            {metronome === "on" ? "Metronome on" : metronome === "loading" ? `Metronome loading${metronomeProgress > 0 ? ` ${metronomeProgress}%` : "…"}` : "Metronome off"}
           </Button>
-          <p className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">Beta · follows the track · turn off if it sounds off-beat</p>
+          <p className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">{metronome === "loading" ? "Getting the clicks ready" : "Follows the track at every speed"}</p>
         </div>
       ) : null}
+      {metronomeError ? <p className="mt-3 text-sm text-[var(--color-warning)]" role="status">{metronomeError}</p> : null}
       {error ? <p className="mt-3 text-sm text-[var(--color-danger)]" role="alert">{error}</p> : null}
       {practiceComplete ? (
         <WhatsAppCommunityCard placement="practice_complete" variant="practice" className="mt-6" />

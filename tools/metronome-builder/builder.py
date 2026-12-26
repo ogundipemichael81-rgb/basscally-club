@@ -9,18 +9,24 @@ drop, replaced audio or a new map version triggers a build: download the audio (
 only), verify its size and MD5, run the pinned Beat This! model, choose the beats by
 experiment against the audio (verify.py), and upload one JSON file to `beat-maps`.
 
+From the same single read, a WAV upload also gets a compact MP3 copy for playback. Players
+fetch that instead of the upload, so any size starts quickly. MP3 uploads play as they are.
+
 A drop that does not pass gets a record with no beats, so the player shows no
 metronome and the builder does not retry until the audio changes. The builder only ever
-writes `beat-maps/<content id>.json`; it never writes, moves or deletes audio.
+writes `beat-maps/<content id>.json` and `audio/drops/<content id>/playback-<eTag>.mp3`; it
+never changes, moves or deletes an upload.
 
 Environment: SUPABASE_URL (or NEXT_PUBLIC_SUPABASE_URL), SUPABASE_SERVICE_ROLE_KEY,
 METRONOME_CHECKPOINT (path to the verified beat_this final0 checkpoint), optional
 GITHUB_OUTPUT. Never prints the key or any signed URL; logs are public.
 """
 import argparse
+import functools
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import urllib.error
@@ -35,6 +41,7 @@ CHECKPOINT_SHA256 = '8c328b45f59d8dd3dff219253ff6a8d6482be57d0133a29140e2febbf8e
 CHECKPOINT_SIZE = 81058141
 MAX_AUDIO_BYTES = 60 * 1024 * 1024
 UUID = set('0123456789abcdef-')
+COPY_ONLY = 'playback copy'  # the map is current, so the model does not run again
 
 class Supabase:
     def __init__(self, url, key):
@@ -91,6 +98,28 @@ class Supabase:
                                      {'Content-Type': 'application/json', 'x-upsert': 'true', 'cache-control': 'max-age=60'})
         with urllib.request.urlopen(req, timeout=timeout) as r: r.read()
 
+    def upload_playback(self, content_id, etag, file):
+        """The compact copy. Its name can never be that of an upload (audio.mp3 or audio.wav)."""
+        if not is_uuid(content_id): raise RuntimeError('BAD_CONTENT_ID')
+        if not re.fullmatch(r'[0-9a-f]{32}(-[0-9]+)?', etag): raise RuntimeError('BAD_ETAG')
+        req, timeout = self._request('POST', f'/storage/v1/object/{AUDIO_BUCKET}/drops/{content_id}/playback-{etag}.mp3', Path(file).read_bytes(),
+                                     {'Content-Type': 'audio/mpeg', 'x-upsert': 'true', 'cache-control': 'max-age=31536000'}, timeout=300)
+        with urllib.request.urlopen(req, timeout=timeout) as r: r.read()
+
+def is_mp3(file):
+    """By content: several uploads are WAV data under an .mp3 name."""
+    with open(file, 'rb') as f: head = f.read(3)
+    return head == b'ID3' or (len(head) == 3 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0)
+
+def write_playback(x, sr, target):
+    """Best variable-bitrate MP3, about a tenth of the WAV, sample for sample in time with it."""
+    import soundfile as sf
+    if sr > 48000:  # the most MP3 can hold
+        import soxr
+        x, sr = soxr.resample(x, sr, 48000), 48000
+    if x.shape[1] > 2: x = x[:, :2]
+    sf.write(target, x, sr, format='MP3', subtype='MPEG_LAYER_III', compression_level=0, bitrate_mode='VARIABLE')
+
 def is_uuid(value):
     return isinstance(value, str) and len(value) == 36 and set(value) <= UUID
 
@@ -101,6 +130,7 @@ def needs_build(drop, audio, current, force=False):
     if current is None: return 'new drop'
     if current.get('version') != BUILDER_MAP_VERSION: return 'new map version'
     if current.get('audioEtag') != audio['etag']: return 'audio replaced'
+    if 'playback' not in current: return COPY_ONLY
     return None
 
 def plan(db, only=None, force=False):
@@ -110,8 +140,9 @@ def plan(db, only=None, force=False):
         if not is_uuid(drop['id']) or not str(drop['audio_storage_key']).startswith(f'{AUDIO_BUCKET}/drops/{drop["id"]}/'):
             print(f"skip {drop['id'][:8]} unexpected audio location"); continue
         audio = db.audio_object(drop['audio_storage_key'])
-        reason = needs_build(drop, audio, db.current_map(drop['id']), force)
-        if reason: work.append({**drop, 'audio': audio, 'reason': reason})
+        current = db.current_map(drop['id'])
+        reason = needs_build(drop, audio, current, force)
+        if reason: work.append({**drop, 'audio': audio, 'reason': reason, 'current': current})
     return work
 
 def file_digest(path, algorithm):
@@ -127,9 +158,8 @@ def load_tracker(checkpoint):
     from beat_this.inference import File2Beats
     return File2Beats(checkpoint_path=str(path), device='cpu')
 
-def build_one(db, tracker, drop, dry_run):
+def build_one(db, get_tracker, drop, dry_run):
     import soundfile as sf
-    from verify import choose_beats, compact_map
     audio = drop['audio']
     with tempfile.TemporaryDirectory() as tmp:
         target = Path(tmp)/('audio' + Path(audio['path']).suffix)
@@ -137,8 +167,20 @@ def build_one(db, tracker, drop, dry_run):
         if target.stat().st_size != audio['size']: raise RuntimeError('SIZE_MISMATCH')
         if '-' not in audio['etag'] and file_digest(target, 'md5') != audio['etag']: raise RuntimeError('MD5_MISMATCH')
         sha = file_digest(target, 'sha256')
-        raw_beats, _ = tracker(str(target))
         x, sr = sf.read(target, always_2d=True, dtype='float32')
+        playback = 'original' if is_mp3(target) else 'copy'
+        if playback == 'copy':
+            compact = Path(tmp)/'playback.mp3'
+            write_playback(x, sr, compact)
+            print(f"{drop['id'][:8]} playback copy {audio['size']/1e6:.1f} MB -> {compact.stat().st_size/1e6:.1f} MB", flush=True)
+            # Before the map, so a drop never shows a metronome without its quick copy.
+            if not dry_run: db.upload_playback(drop['id'], audio['etag'], compact)
+        if drop['reason'] == COPY_ONLY:
+            record = {**drop['current'], 'playback': playback}
+            if not dry_run: db.upload_map(drop['id'], record)
+            return record
+        from verify import choose_beats, compact_map
+        raw_beats, _ = get_tracker()(str(target))
         method, beats, report = choose_beats(x, sr, raw_beats)
         duration = len(x)/sr
     if method:
@@ -148,6 +190,7 @@ def build_one(db, tracker, drop, dry_run):
         record = {'version': BUILDER_MAP_VERSION, 'contentId': drop['id'], 'audioSha256': sha, 'audioEtag': audio['etag'],
                   'status': 'unverified', 'reason': report.get('reason'), 'beats': []}
         summary = f"no metronome: {report.get('reason')}"
+    record['playback'] = playback
     worst = ', '.join(f"{k} {v['worst_ms']:.1f}ms {'pass' if v['pass'] else 'fail'}" for k, v in report.get('candidates', {}).items())
     print(f"{drop['id'][:8]} {drop['title'][:40]!r} ({drop['reason']}): {summary}" + (f" [{worst}]" if worst else ''), flush=True)
     if not dry_run: db.upload_map(drop['id'], record)
@@ -165,15 +208,15 @@ def main(argv=None):
                   os.environ.get('SUPABASE_SERVICE_ROLE_KEY'))
     work = plan(db, args.only, args.force)
     for w in work: print(f"todo {w['id'][:8]} {w['title'][:40]!r}: {w['reason']}")
-    print(f"{len(work)} drop(s) need a metronome map", flush=True)
+    print(f"{len(work)} drop(s) need work", flush=True)
     if os.environ.get('GITHUB_OUTPUT'):
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f: f.write(f"has_work={'true' if work else 'false'}\n")
     if args.command == 'plan' or not work: return 0
-    tracker = load_tracker(os.environ.get('METRONOME_CHECKPOINT', ''))
+    get_tracker = functools.lru_cache(None)(lambda: load_tracker(os.environ.get('METRONOME_CHECKPOINT', '')))
     failures = 0
     for drop in work:
         try:
-            record = build_one(db, tracker, drop, args.dry_run)
+            record = build_one(db, get_tracker, drop, args.dry_run)
             if args.out:
                 args.out.mkdir(parents=True, exist_ok=True)
                 (args.out/f"{drop['id']}.json").write_text(json.dumps(record, separators=(',', ':')) + '\n', encoding='utf-8')

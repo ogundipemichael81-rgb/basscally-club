@@ -13,8 +13,13 @@ Gives every new or replaced drop a verified metronome, with no redeploy.
 - **Fails safe:** a drop that does not pass gets a record with no beats, so it shows no
   metronome. It is rebuilt automatically when its audio is replaced. To retry it on
   purpose, run the workflow with `force` and `only` set to its content id.
-- **Never:** writes, moves or deletes audio; prints the service key; uploads audio
-  anywhere (this repository and its logs are public).
+- **Playback copy:** from the same read, a WAV upload gets a compact MP3 at
+  `audio/drops/<content id>/playback-<eTag>.mp3` (private bucket, about a tenth of the
+  size, sample for sample in time). The preview route serves it when its eTag matches the
+  current upload, and the upload itself otherwise. MP3 uploads play as they are.
+  Downloads always give the original.
+- **Never:** changes, moves or deletes an upload; prints the service key; puts audio
+  anywhere public (this repository and its logs are public).
 
 Setup: repository secret `SUPABASE_SERVICE_ROLE_KEY`, and the `beat-maps` bucket
 (migration `20261121200000_beat_maps_bucket.sql`).

@@ -1,13 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  BeatScheduleState,
   firstBeatIndexAtOrAfter,
   loadBeatMap,
   parseBeatMap,
-  stretchLeadSeconds,
-  upcomingBeats,
 } from "../src/lib/metronome/beat-schedule.ts";
+import { clockTimeOf, positionAt } from "../src/lib/metronome/timeline.ts";
 
 let passed = 0;
 const assert = (condition, message) => {
@@ -22,38 +20,13 @@ assert(firstBeatIndexAtOrAfter(beats, 0) === 0, "index before first beat");
 assert(firstBeatIndexAtOrAfter(beats, 1.0) === 1, "exact beat is included");
 assert(firstBeatIndexAtOrAfter(beats, 9) === beats.length, "past the end");
 
-const normal = upcomingBeats(beats, 0.95, 1, 0.12);
-assert(normal.length === 1 && normal[0].index === 1 && close(normal[0].wallDelay, 0.05), "1x wall delay");
-const slow = upcomingBeats(beats, 0.95, 0.5, 0.12);
-assert(slow.length === 1 && close(slow[0].wallDelay, 0.1), "0.5x doubles wall delay");
-const fast = upcomingBeats(beats, 0.9, 1.5, 0.12);
-assert(fast.length === 1 && close(fast[0].wallDelay, 0.1 / 1.5), "1.5x shortens wall delay");
-
-const state = new BeatScheduleState();
-assert(state.take(beats, 0.95, 1, 0.12).length === 1, "first take schedules beat");
-assert(state.take(beats, 0.97, 1, 0.12).length === 0, "same beat never clicks twice");
-state.invalidate();
-assert(state.take(beats, 0.97, 1, 0.12).length === 1, "invalidate (seek/pause) allows rescheduling");
-const gen = state.generation;
-state.invalidate();
-assert(state.generation === gen + 1, "invalidate bumps generation so stale clicks are dropped");
-state.invalidate();
-assert(state.take(beats, 3.45, 1, 0.12)[0].index === 6, "backward/forward seek resumes at the right beat");
-
-// Time-stretch lead: measured Chromium values at the app's practice speeds.
-assert(stretchLeadSeconds(1, "chromium") === 0, "no correction at 1x");
-assert(close(stretchLeadSeconds(0.5, "chromium"), 0.068), "0.5x lead");
-assert(close(stretchLeadSeconds(0.75, "chromium"), 0.031), "0.75x lead");
-assert(close(stretchLeadSeconds(1.25, "chromium"), -0.004), "1.25x lead");
-assert(close(stretchLeadSeconds(1.5, "chromium"), -0.005), "1.5x lead");
-assert(close(stretchLeadSeconds(0.625, "chromium"), 0.0495), "interpolates between speeds");
-assert(close(stretchLeadSeconds(0.25, "chromium"), 0.068) && close(stretchLeadSeconds(2, "chromium"), -0.005), "clamps outside table");
-assert(stretchLeadSeconds(0.5, "other") === 0, "unmeasured engines get no correction");
-assert(stretchLeadSeconds(Number.NaN, "chromium") === 0, "invalid rate gets no correction");
-// The audible position moves ahead, so a beat just ahead of currentTime is scheduled sooner.
-const lead = stretchLeadSeconds(0.5, "chromium");
-const corrected = upcomingBeats(beats, 0.9 + lead * 0.5, 0.5, 0.2);
-assert(corrected.length === 1 && close(corrected[0].wallDelay, (1.0 - 0.9 - lead * 0.5) / 0.5), "correction shifts click earlier by the lead");
+// Music and clicks share one line, so position and clock time must be exact opposites at every speed.
+for (const rate of [0.5, 0.75, 0.9, 1, 1.25, 1.5]) {
+  const line = { startsAt: 10, position: 2, rate };
+  assert(positionAt(line, 9.9) === 2, `${rate}x holds its place until the change lands`);
+  assert(close(clockTimeOf(line, 3), 10 + 1 / rate), `${rate}x places a beat on the clock`);
+  for (const beat of beats.filter((time) => time >= 2)) assert(close(positionAt(line, clockTimeOf(line, beat)), beat), `${rate}x round trip`);
+}
 
 const good = { version: "v", contentId: "abc", durationSeconds: 5, medianBpm: 120, beats };
 assert(parseBeatMap(good, "abc")?.beats.length === beats.length, "valid map accepted");

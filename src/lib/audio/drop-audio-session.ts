@@ -1,6 +1,6 @@
 /**
  * Owns playback of one drop. One <audio> element is kept for the whole visit: browsers
- * unlock sound per element on the first tap, and the metronome is wired to that element.
+ * unlock sound per element on the first tap.
  * A failed or expired link is replaced on the same element, at the same position.
  *
  * No React and no app imports, so scripts/test-playback-session.mjs can run it directly.
@@ -69,7 +69,7 @@ export class DropAudioSession {
     this.options = options;
     this.now = options.now ?? Date.now;
     this.audio = options.createAudio();
-    // Must be set before any source: without it, switching the metronome on makes the track silent.
+    // The metronome fetches the same file, and a browser may refuse a copy cached without this mode.
     this.audio.crossOrigin = "anonymous";
     this.audio.preload = "metadata";
     this.audio.addEventListener("error", this.handleError);
@@ -125,6 +125,11 @@ export class DropAudioSession {
     this.audio.pause();
   }
 
+  /** The working link, or null when a new one is needed. */
+  get currentUrl(): string | null {
+    return this.isReady() ? this.audio.src : null;
+  }
+
   private isReady() {
     return !this.broken && this.now() < this.linkExpiresAt;
   }
@@ -148,7 +153,7 @@ export class DropAudioSession {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
           if (!this.isReady()) {
-            // Still inside the tap here: load() lets WebKit allow this element to play afterwards.
+            // Still inside the tap here: load() lets the browser allow this element to play afterwards.
             if (this.linkExpiresAt === 0) this.audio.load();
             await this.reload();
             if (token !== this.token) return;
@@ -225,7 +230,7 @@ export class DropAudioSession {
     this.audio.defaultPlaybackRate = this.speed;
     this.audio.playbackRate = this.speed;
     this.audio.preservesPitch = true;
-    // Older Safari only knows the WebKit name.
+    // Older browsers only know the prefixed name.
     (this.audio as HTMLAudioElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = true;
   }
 

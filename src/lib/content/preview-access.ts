@@ -5,6 +5,7 @@ import {
   SIGNED_URL_EXPIRY_SECONDS,
 } from "@/lib/constants";
 import { storageObjectPath } from "@/lib/storage/audio-path";
+import { choosePlaybackPath, splitObjectPath } from "@/lib/storage/playback-copy";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getMemberSession } from "@/lib/subscriptions/member-session";
 import {
@@ -60,10 +61,15 @@ export async function createPreviewAccess(
     return { ok: false, status: 401, error: "Sign in or create a free account to play this drop." };
   }
 
-  const objectPath = storageObjectPath(
+  const uploadPath = storageObjectPath(
     content.audio_storage_key,
     AUDIO_STORAGE_BUCKET,
   );
+  // If the folder cannot be read, the upload itself still plays.
+  const { data: files } = await admin.storage
+    .from(AUDIO_STORAGE_BUCKET)
+    .list(splitObjectPath(uploadPath).folder);
+  const objectPath = choosePlaybackPath(uploadPath, files ?? []);
 
   const { data: signed, error: signError } = await admin.storage
     .from(AUDIO_STORAGE_BUCKET)
