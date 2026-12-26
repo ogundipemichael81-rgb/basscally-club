@@ -17,7 +17,7 @@ function fallbackMetrics(): AdminMetricsSnapshot {
     nextScheduledDrop: null,
     contentRows: [],
     isLive: false,
-    memberMetrics: {totalUsers:0,signedUpToday:0,activeTrials:0,trialExpiring:0,trialExpired:0,foundingUsers:0,foundingUnpaid:0,foundingPaid:0,paidMembers:0,convertedDuringTrial:0},
+    memberMetrics: {totalUsers:0,signedUpToday:0,activeTrials:0,trialExpiring:0,trialExpired:0,foundingUsers:0,foundingUnpaid:0,foundingPaid:0,convertedDuringTrial:0},
 
   };
 }
@@ -43,8 +43,9 @@ export default async function AdminMetricsPage() {
 
   return (
     <>
-      <AdminMetricsDashboard metrics={metrics} />
-      <AdminPracticeMetrics />
+      <AdminMetricsDashboard metrics={metrics}>
+        <AdminPracticeMetrics />
+      </AdminMetricsDashboard>
       <AdminPlaybackProblems />
     </>
   );

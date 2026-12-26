@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { AdminDropCountdown } from "@/components/admin/admin-drop-countdown";
 import { AdminMetricSparkline } from "@/components/admin/admin-metric-sparkline";
@@ -8,9 +9,11 @@ import { routes } from "@/lib/routes";
 
 type Props = {
   metrics: AdminMetricsSnapshot;
+  /** Shown between the member numbers and the content list. */
+  children?: ReactNode;
 };
 
-export function AdminMetricsDashboard({ metrics }: Props) {
+export function AdminMetricsDashboard({ metrics, children }: Props) {
   return (
     <div className="admin-metrics-dashboard">
       <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -67,7 +70,9 @@ export function AdminMetricsDashboard({ metrics }: Props) {
         />
       </div>
 
-      {metrics.memberMetrics ? (<div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">{Object.entries(metrics.memberMetrics).map(([label,value]) => <div key={label} className="rounded-[var(--radius-lg)] border border-[var(--color-border)] p-4"><p className="text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">{label.replace(/[A-Z]/g,m=>` ${m}`).trim()}</p><p className="mt-2 text-2xl font-black">{value}</p></div>)}</div>) : null}
+      {metrics.memberMetrics ? (<div className="mt-6 grid gap-3 sm:grid-cols-3">{Object.entries(metrics.memberMetrics).map(([label,value]) => <div key={label} className="rounded-[var(--radius-lg)] border border-[var(--color-border)] p-4"><p className="text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">{label.replace(/[A-Z]/g,m=>` ${m}`).trim()}</p><p className="mt-2 text-2xl font-black">{value}</p></div>)}</div>) : null}
+
+      {children}
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.55fr)]">
         <AdminMetricsContentPanel rows={metrics.contentRows} />

@@ -112,7 +112,7 @@ export async function getAdminMetricsSnapshot(): Promise<AdminMetricsSnapshot> {
       nextScheduledDrop: null,
       contentRows,
       isLive: false,
-      memberMetrics: {totalUsers:0,signedUpToday:0,activeTrials:0,trialExpiring:0,trialExpired:0,foundingUsers:0,foundingUnpaid:0,foundingPaid:0,paidMembers:0,convertedDuringTrial:0},
+      memberMetrics: {totalUsers:0,signedUpToday:0,activeTrials:0,trialExpiring:0,trialExpired:0,foundingUsers:0,foundingUnpaid:0,foundingPaid:0,convertedDuringTrial:0},
     };
   }
 
@@ -235,7 +235,7 @@ export async function listAdminSubscribers(
       pageSize,
       totalPages: 0,
       isLive: false,
-      memberMetrics: {totalUsers:0,signedUpToday:0,activeTrials:0,trialExpiring:0,trialExpired:0,foundingUsers:0,foundingUnpaid:0,foundingPaid:0,paidMembers:0,convertedDuringTrial:0},
+      memberMetrics: {totalUsers:0,signedUpToday:0,activeTrials:0,trialExpiring:0,trialExpired:0,foundingUsers:0,foundingUnpaid:0,foundingPaid:0,convertedDuringTrial:0},
     };
   }
 
@@ -399,7 +399,7 @@ export async function listAdminMembers(options:{page?:number; pageSize?:number; 
   const total=filtered.length,totalPages=Math.max(1,Math.ceil(total/pageSize)),safePage=Math.min(page,totalPages),start=(safePage-1)*pageSize; return {rows:filtered.slice(start,start+pageSize),total,page:safePage,pageSize,totalPages,isLive:true};
 }
 
-export async function getAdminMemberMetrics(){ const result=await listAdminMembers({page:1,pageSize:10000}); const rows=result.rows; return {totalUsers:result.total,signedUpToday:rows.filter(r=>r.isNew).length,activeTrials:rows.filter(r=>r.trialStatus==="active").length,trialExpiring:rows.filter(r=>r.trialStatus==="expiring").length,trialExpired:rows.filter(r=>r.trialStatus==="expired").length,foundingUsers:rows.filter(r=>r.foundingEligible).length,foundingUnpaid:rows.filter(r=>r.foundingEligible&&r.paymentStatus==="unpaid").length,foundingPaid:rows.filter(r=>r.foundingEligible&&r.paymentStatus==="paid").length,paidMembers:rows.filter(r=>r.paymentStatus==="paid").length,convertedDuringTrial:rows.filter(r=>r.convertedDuringTrial).length}; }
+export async function getAdminMemberMetrics(){ const result=await listAdminMembers({page:1,pageSize:10000}); const rows=result.rows; return {totalUsers:result.total,signedUpToday:rows.filter(r=>r.isNew).length,activeTrials:rows.filter(r=>r.trialStatus==="active").length,trialExpiring:rows.filter(r=>r.trialStatus==="expiring").length,trialExpired:rows.filter(r=>r.trialStatus==="expired").length,foundingUsers:rows.filter(r=>r.foundingEligible).length,foundingUnpaid:rows.filter(r=>r.foundingEligible&&r.paymentStatus==="unpaid").length,foundingPaid:rows.filter(r=>r.foundingEligible&&r.paymentStatus==="paid").length,convertedDuringTrial:rows.filter(r=>r.convertedDuringTrial).length}; }
 
 
 
