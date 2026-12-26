@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Providers } from "@/app/providers";
+import { PlausibleAnalytics } from "@/components/analytics/plausible-analytics";
 import { APP_NAME } from "@/lib/constants";
 import "./globals.css";
 
@@ -36,6 +37,7 @@ export default function RootLayout({
         <div className="basscally-app-content">
           <Providers>{children}</Providers>
         </div>
+        <PlausibleAnalytics />
       </body>
     </html>
   );

@@ -17,7 +17,7 @@ export async function FreeSampleSection() {
         <p className="mt-2 max-w-2xl text-[var(--color-text-muted)]">
           No account needed. Press Play and learn the line at your own speed.
         </p>
-        <ContentAudioPlayer contentId={sample.id} title={sample.title} loadWhenVisible className="mt-8 max-w-3xl" />
+        <ContentAudioPlayer contentId={sample.id} title={sample.title} sample loadWhenVisible className="mt-8 max-w-3xl" />
       </div>
     </section>
   );

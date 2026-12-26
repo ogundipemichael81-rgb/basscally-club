@@ -68,6 +68,7 @@ export const routes = {
     adminContentResend: (id: string) => `/api/admin/content/${id}/resend` as const,
     adminSubscribersExport: "/api/admin/subscribers/export" as const,
     contentPreview: (id: string) => `/api/content/${id}/preview` as const,
+    contentPractice: (id: string) => `/api/content/${id}/practice` as const,
     contentPlaybackError: (id: string) => `/api/content/${id}/playback-error` as const,
     webhooks: {
       lemonSqueezy: "/api/webhooks/lemonsqueezy",

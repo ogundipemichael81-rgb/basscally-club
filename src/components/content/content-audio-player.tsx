@@ -13,6 +13,8 @@ import { PracticeEngine } from "@/lib/metronome/practice-engine";
 import { ClickTrack } from "@/lib/metronome/click-track";
 import { PracticePlayer, type MetronomeState, type PracticeMode } from "@/lib/metronome/practice-player";
 import { bpmForSpeed, clamp, CLICK_DEFAULT_BPM, CLICK_MAX_BPM, CLICK_MIN_BPM, isSteady, speedForBpm, trackBpmRange, type Feel } from "@/lib/metronome/tempo";
+import { PracticeLog, Settled, type TempoMethod } from "@/lib/practice/practice-log";
+import { sendPractice } from "@/lib/practice/send-practice";
 import { reportPlaybackError } from "@/lib/playback/report-playback-error";
 import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
@@ -37,7 +39,11 @@ type Props = {
   className?: string;
   /** Fetch the audio only once the player is near the screen, for pages where most people scroll past. */
   loadWhenVisible?: boolean;
+  /** The free sample: counted anonymously, never in a member's practice log. */
+  sample?: boolean;
 };
+
+const SAMPLE_MILESTONE_SECONDS = 30;
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
@@ -65,9 +71,11 @@ async function fetchTrack(contentId: string, url: string | null, onProgress: (pe
   return downloadWithProgress((await fetchAudioLink(contentId)).url, onProgress);
 }
 
-export function ContentAudioPlayer({ contentId, title, practiceSequence = [], className, loadWhenVisible = false }: Props) {
+export function ContentAudioPlayer({ contentId, title, practiceSequence = [], className, loadWhenVisible = false, sample = false }: Props) {
   const sectionRef = useRef<HTMLElement | null>(null);
   const playerRef = useRef<PracticePlayer | null>(null);
+  const logRef = useRef<PracticeLog | null>(null);
+  const settledRef = useRef<Settled | null>(null);
   const [state, setState] = useState<DropAudioState>("idle");
   const [error, setError] = useState<string | undefined>();
   const [currentTime, setCurrentTime] = useState(0);
@@ -84,6 +92,26 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
   const [metronomeError, setMetronomeError] = useState<string | undefined>();
 
   useEffect(() => {
+    const settled = new Settled();
+    const log = new PracticeLog(
+      sample
+        ? { milestone: { seconds: SAMPLE_MILESTONE_SECONDS, reached: () => trackAnalyticsEvent("sample_30s", { contentId }) } }
+        : { send: (snapshot) => sendPractice(contentId, snapshot), hidden: () => document.visibilityState === "hidden" },
+    );
+    settledRef.current = settled;
+    logRef.current = log;
+    // On phones, being hidden is often the last thing a page is told before it is closed.
+    const saveLog = () => {
+      if (document.visibilityState !== "hidden") return;
+      settled.flush();
+      log.flush();
+    };
+    const closeLog = () => {
+      settled.flush();
+      log.close();
+    };
+    document.addEventListener("visibilitychange", saveLog);
+    window.addEventListener("pagehide", closeLog);
     const player = new PracticePlayer({
       createSession: (events) => {
         const session = new DropAudioSession({
@@ -99,15 +127,18 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
       createClickTrack: (events) => new ClickTrack(events),
       fetchTrack: (url) => fetchTrack(contentId, url, setMetronomeProgress),
       onState: (nextState, message) => {
+        log.setPlaying(nextState === "playing");
         setState(nextState);
         setError(message);
       },
       onMetronome: (nextState, message) => {
+        log.setMetronomeOn(nextState === "on");
         setMetronome(nextState);
         setMetronomeError(message);
       },
       onTime: setCurrentTime,
       onEnded: () => {
+        log.ended();
         setPracticeComplete(true);
         trackAnalyticsEvent("practice_completed", { contentId });
       },
@@ -131,10 +162,14 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
     }
     return () => {
       observer?.disconnect();
+      document.removeEventListener("visibilitychange", saveLog);
+      window.removeEventListener("pagehide", closeLog);
+      settled.flush();
+      log.close();
       player.dispose();
       playerRef.current = null;
     };
-  }, [contentId, loadWhenVisible]);
+  }, [contentId, loadWhenVisible, sample]);
 
   // Beat maps come from the automatic builder (storage), else ship with the app; a drop
   // without a verified map still has Click only.
@@ -167,6 +202,8 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
       setPracticeComplete(false);
     }
     trackAnalyticsEvent(state === "paused" ? "practice_resumed" : "practice_started", { contentId, speed });
+    if (sample && state !== "paused") trackAnalyticsEvent("sample_started", { contentId });
+    if (countIn && metronome === "on" && !clickOnly) logRef.current?.countedIn();
     player.play();
   };
 
@@ -177,7 +214,8 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
   const handleSeek = (value: number) => {
     if (duration <= 0) return;
     playerRef.current?.seek(value);
-    trackAnalyticsEvent("practice_seeked", { contentId, seconds: Math.round(value) });
+    logRef.current?.seeked();
+    settledRef.current?.run("seek", () => trackAnalyticsEvent("practice_seeked", { contentId, seconds: Math.round(value) }));
   };
 
   const skip = (seconds: number) => {
@@ -185,40 +223,46 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
     if (player) handleSeek(Math.max(0, Math.min(duration, player.position + seconds)));
   };
 
-  const changeSpeed = (nextSpeed: number) => {
+  const changeSpeed = (nextSpeed: number, method: TempoMethod) => {
     playerRef.current?.setSpeed(nextSpeed);
     setSpeed(nextSpeed);
+    logRef.current?.setSpeed(nextSpeed);
+    logRef.current?.tempoChanged(method);
+    settledRef.current?.run("speed", () => trackAnalyticsEvent("practice_speed_changed", { contentId, speed: Math.round(nextSpeed * 100) / 100, method }));
   };
 
-  const pickSpeed = (nextSpeed: (typeof SPEEDS)[number]) => {
-    changeSpeed(nextSpeed);
-    trackAnalyticsEvent("practice_speed_changed", { contentId, speed: nextSpeed });
-    trackAnalyticsEvent(`practice_speed_${String(nextSpeed).replace(".", "")}`, { contentId });
-  };
-
-  const changeClickBpm = (bpm: number) => {
+  const setClickTempo = (bpm: number) => {
     playerRef.current?.setClickBpm(bpm);
     setClickBpm(bpm);
+  };
+
+  const changeClickBpm = (bpm: number, method: TempoMethod) => {
+    setClickTempo(bpm);
+    logRef.current?.tempoChanged(method);
+    settledRef.current?.run("click", () => trackAnalyticsEvent("practice_click_bpm_changed", { contentId, bpm, method }));
   };
 
   const changeMode = (next: PracticeMode) => {
     if (next === mode) return;
     // Click only carries on at the tempo the player was practising.
-    if (next === "click" && trackBpm) changeClickBpm(clamp(bpmForSpeed(trackBpm, speed), CLICK_MIN_BPM, CLICK_MAX_BPM));
+    if (next === "click" && trackBpm) setClickTempo(clamp(bpmForSpeed(trackBpm, speed), CLICK_MIN_BPM, CLICK_MAX_BPM));
     setClickOnly(next === "click");
     setMetronomeError(undefined);
     trackAnalyticsEvent("practice_mode_changed", { contentId, mode: next });
+    logRef.current?.setClickOnly(next === "click");
     playerRef.current?.setMode(next);
   };
 
   const changeFeel = (next: Feel) => {
     playerRef.current?.setFeel(next);
     setFeel(next);
+    trackAnalyticsEvent("practice_feel_changed", { contentId, clicksPerBeat: next });
   };
 
   const changeCountIn = (on: boolean) => {
     playerRef.current?.setCountIn(on);
     setCountIn(on);
+    trackAnalyticsEvent("practice_count_in_changed", { contentId, on: on ? "yes" : "no" });
   };
 
   const currentIndex = practiceSequence.findIndex((track) => track.id === contentId);
@@ -256,11 +300,11 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
       {mode === "click" ? (
         <TempoControl id={contentId} bpm={clickBpm} min={CLICK_MIN_BPM} max={CLICK_MAX_BPM} onChange={changeClickBpm} hint={`${CLICK_MIN_BPM} to ${CLICK_MAX_BPM} BPM. The track does not play in this mode.`} />
       ) : trackBpm && beatMap ? (
-        <TempoControl id={contentId} bpm={bpmForSpeed(trackBpm, speed)} {...trackBpmRange(trackBpm)} onChange={(bpm) => changeSpeed(speedForBpm(trackBpm, bpm))} hint={`Full speed is ${isSteady(beatMap.beats) ? "" : "about "}${Math.round(trackBpm)} BPM. The track follows your tempo, in the same key.`} />
+        <TempoControl id={contentId} bpm={bpmForSpeed(trackBpm, speed)} {...trackBpmRange(trackBpm)} onChange={(bpm, method) => changeSpeed(speedForBpm(trackBpm, bpm), method)} hint={`Full speed is ${isSteady(beatMap.beats) ? "" : "about "}${Math.round(trackBpm)} BPM. The track follows your tempo, in the same key.`} />
       ) : null}
 
       {mode !== "click" ? (
-        <fieldset className="mt-5"><legend className={LABEL}>Speed — pitch preserved</legend><div className="mt-2 grid grid-cols-5 gap-2 sm:flex sm:flex-wrap">{SPEEDS.map((option) => <Button key={option} type="button" variant={speed === option ? "primary" : "secondary"} size="sm" className="px-1 sm:px-4" onClick={() => pickSpeed(option)} aria-pressed={speed === option}>{option}×</Button>)}</div></fieldset>
+        <fieldset className="mt-5"><legend className={LABEL}>Speed — pitch preserved</legend><div className="mt-2 grid grid-cols-5 gap-2 sm:flex sm:flex-wrap">{SPEEDS.map((option) => <Button key={option} type="button" variant={speed === option ? "primary" : "secondary"} size="sm" className="px-1 sm:px-4" onClick={() => changeSpeed(option, "preset")} aria-pressed={speed === option}>{option}×</Button>)}</div></fieldset>
       ) : null}
 
       {mode === "both" ? (

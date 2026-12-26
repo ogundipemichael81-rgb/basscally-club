@@ -118,6 +118,7 @@ export function ContentDetailView({ content, practiceSequence, accessMode = "mem
           contentId={content.id}
           title={content.title}
           practiceSequence={practiceSequence}
+          sample={accessMode !== "member"}
         />
       </DashboardScrollReveal>
     </div>

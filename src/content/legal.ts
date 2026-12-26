@@ -9,6 +9,7 @@ export const LEGAL_COMPANY_NUMBER = "16656420";
 export const LEGAL_ADDRESS_LINE =
   "Registered in England & Wales, Company No. 16656420. Registered office address available on request.";
 export const LEGAL_LAST_UPDATED = "17 May 2026";
+const PRIVACY_LAST_UPDATED = "26 December 2026";
 export const LEGAL_EFFECTIVE_DATE = "17 May 2026";
 
 export type LegalBlock =
@@ -40,7 +41,7 @@ export const privacyPolicy: LegalDocument = {
   metaTitle: "Privacy Policy",
   metaDescription:
     "How Basscally Ltd collects, uses, and protects your personal information when you use Basscally Hub.",
-  lastUpdated: LEGAL_LAST_UPDATED,
+  lastUpdated: PRIVACY_LAST_UPDATED,
   effectiveDate: LEGAL_EFFECTIVE_DATE,
   intro: [
     {
@@ -111,6 +112,7 @@ export const privacyPolicy: LegalDocument = {
           type: "list",
           items: [
             "Which drops you open, play, or download",
+            "Practice activity when you are signed in: the drop, when and how long you played, the speeds you used, whether the metronome was on, whether you reached the end, and your type of device and browser",
             "Login times and basic session information",
             "Technical logs (IP address, browser type, device information) used for security and troubleshooting",
           ],
@@ -150,6 +152,7 @@ export const privacyPolicy: LegalDocument = {
             "Send transactional emails (for example login links, membership confirmations, important service notices)",
             "Protect the Service, prevent abuse, and enforce our Terms",
             "Improve the Service and fix technical problems",
+            "Understand how members practise, for example whether they come back and how their tempo on a drop changes, so we can make the player and the drops better",
             "Comply with law and respond to lawful requests",
           ],
         },
@@ -227,6 +230,7 @@ export const privacyPolicy: LegalDocument = {
             "**Account data** — while your account is active and for a reasonable period after closure (for example to resolve disputes or meet legal obligations)",
             "**Subscription records** — as required for tax, accounting, and payment disputes",
             "**Download and access logs** — for security and abuse prevention, typically for a limited retention period",
+            "**Practice activity** — while your account is active; it is deleted when your account is deleted",
             "**Support emails** — as long as needed to handle your request and our records",
           ],
         },
@@ -246,7 +250,7 @@ export const privacyPolicy: LegalDocument = {
         },
         {
           type: "paragraph",
-          text: "If we use analytics that are not essential, we will describe them here and, where required, ask for your consent before they run.",
+          text: "We use **Plausible Analytics** to count visits and actions such as playing the free sample or opening the sign-up page. It uses no cookies and does not identify you. If we ever use analytics that need your consent, we will ask before they run.",
         },
         {
           type: "paragraph",
