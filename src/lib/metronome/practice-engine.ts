@@ -1,18 +1,14 @@
 import type { StretchNode } from "signalsmith-stretch";
 import { leadingPaddingSeconds, trimStart } from "../audio/leading-padding";
 import { firstBeatIndexAtOrAfter } from "./beat-schedule";
+import { cancelClicks, createPlaybackContext, HORIZON_SECONDS, PUMP_MS, resumeContext, scheduleClick, ScreenHold, type Click } from "./click-sound";
+import { beatsWithFeel, planCountIn, type Feel } from "./tempo";
 import { clockTimeOf, positionAt, type Timeline } from "./timeline";
 
-const CLICK_HZ = 1046.5;
 const FADE_SECONDS = 0.008;
-const PUMP_MS = 100;
-/** Browsers slow timers to about one a second in the background, so look further ahead than that. */
-const HORIZON_SECONDS = 1.3;
-const RESUME_TIMEOUT_MS = 4000;
 const STRETCH_MODULE_URL = "/audio-engine/signalsmith-stretch-1.3.2.js";
 
 type Voice = "direct" | "stretch";
-type Click = { at: number; node: OscillatorNode };
 type Options = {
   beats: readonly number[];
   /** The track's true length, as measured when its beats were found. */
@@ -45,12 +41,15 @@ export class PracticeEngine {
   private nextBeat = 0;
   private clicks: Click[] = [];
   private clicksOn = true;
+  private beats: readonly number[];
+  private countingIn = false;
+  private readonly screen = new ScreenHold();
   private timer: ReturnType<typeof setInterval> | undefined;
   private loading: Promise<void> | null = null;
-  private wakeLock: { release: () => Promise<void> } | null = null;
 
   constructor(options: Options) {
     this.options = options;
+    this.beats = options.beats;
   }
 
   get ready() {
@@ -73,12 +72,8 @@ export class PracticeEngine {
   /** Call directly from the tap, before any await, so the browser allows sound. */
   unlock() {
     if (!this.context) {
-      const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!Context) return;
-      // Where supported: keeps the phone's silent switch from muting this and not ordinary players.
-      const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
-      if (session) session.type = "playback";
-      const context = new Context();
+      const context = createPlaybackContext();
+      if (!context) return;
       this.context = context;
       this.trackBus = context.createGain();
       this.clickBus = context.createGain();
@@ -123,20 +118,32 @@ export class PracticeEngine {
     this.buffer = buffer;
   }
 
-  async play(position: number, rate: number): Promise<void> {
+  /** `countIn` plays four clicks first, leading into the track's beat. */
+  async play(position: number, rate: number, countIn = false): Promise<void> {
     const context = this.context;
     if (!context || !this.ready) throw new Error("The metronome is not ready.");
-    if (context.state !== "running") {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        context.resume(),
-        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("The browser did not allow sound.")), RESUME_TIMEOUT_MS); }),
-      ]).finally(() => clearTimeout(timer));
-    }
-    this.moveTo({ startsAt: context.currentTime + this.lead, position: this.clamp(position), rate });
-    clearInterval(this.timer);
+    await resumeContext(context);
+    this.begin(this.clamp(position), rate, countIn);
+  }
+
+  private begin(position: number, rate: number, countIn: boolean) {
+    this.stop();
+    const now = this.context!.currentTime;
+    const plan = countIn && this.clicksOn
+      ? planCountIn(this.beats, firstBeatIndexAtOrAfter(this.beats, position), position, rate, this.lead)
+      : null;
+    this.moveTo({ startsAt: now + (plan?.startsIn ?? this.lead), position, rate });
+    for (const seconds of plan?.clicksIn ?? []) this.clicks.push(scheduleClick(this.context!, this.clickBus!, now + seconds));
+    this.countingIn = plan !== null;
     this.timer = setInterval(() => this.pump(), PUMP_MS);
-    this.holdScreen();
+    this.screen.hold();
+  }
+
+  /** A change during the count-in starts the count again, so it always leads into the beat. */
+  private restartCountIn(position: number, rate: number): boolean {
+    if (!this.countingIn || !this.line || this.context!.currentTime >= this.line.startsAt - this.lead) return false;
+    this.begin(this.clamp(position), rate, true);
+    return true;
   }
 
   /** Stops at once and returns the track position. */
@@ -147,23 +154,33 @@ export class PracticeEngine {
   }
 
   seek(position: number) {
-    if (!this.line || !this.context) return;
+    if (!this.line || !this.context || this.restartCountIn(position, this.line.rate)) return;
     this.moveTo({ startsAt: this.context.currentTime + this.lead, position: this.clamp(position), rate: this.line.rate });
   }
 
   setRate(rate: number) {
-    if (!this.line || !this.context || rate === this.line.rate) return;
+    if (!this.line || !this.context || rate === this.line.rate || this.restartCountIn(this.line.position, rate)) return;
     const startsAt = this.context.currentTime + this.lead;
     this.moveTo({ startsAt, position: this.clamp(positionAt(this.line, startsAt)), rate });
   }
 
   setClicks(on: boolean) {
     this.clicksOn = on;
-    if (!on) this.cancelClicks(0);
-    else if (this.line && this.context) {
-      this.nextBeat = firstBeatIndexAtOrAfter(this.options.beats, positionAt(this.line, this.context.currentTime + 0.02));
-      this.pump();
-    }
+    this.refreshClicks();
+  }
+
+  /** Click on every beat, every other beat, or twice a beat. */
+  setFeel(feel: Feel) {
+    this.beats = beatsWithFeel(this.options.beats, feel);
+    this.refreshClicks();
+  }
+
+  private refreshClicks() {
+    if (!this.line || !this.context || this.restartCountIn(this.line.position, this.line.rate)) return;
+    const soon = this.context.currentTime + 0.02;
+    this.clicks = cancelClicks(this.clicks, this.clicksOn ? soon : 0);
+    this.nextBeat = firstBeatIndexAtOrAfter(this.beats, positionAt(this.line, soon));
+    this.pump();
   }
 
   dispose() {
@@ -212,9 +229,9 @@ export class PracticeEngine {
       if (this.voice !== "stretch") this.fade(stretchGain, 0, 1, at);
     }
     this.voice = voice;
-    this.cancelClicks(at);
+    this.clicks = cancelClicks(this.clicks, at);
     this.line = line;
-    this.nextBeat = firstBeatIndexAtOrAfter(this.options.beats, line.position);
+    this.nextBeat = firstBeatIndexAtOrAfter(this.beats, line.position);
     this.pump();
   }
 
@@ -236,42 +253,22 @@ export class PracticeEngine {
       return;
     }
     if (!this.clicksOn) return;
-    const { beats } = this.options;
+    const { beats } = this;
     while (this.nextBeat < beats.length) {
       const at = clockTimeOf(line, beats[this.nextBeat]);
       if (at > now + HORIZON_SECONDS) break;
       this.nextBeat += 1;
       // A click that can no longer be on time is worse than none.
-      if (at >= now) this.click(context, at);
+      if (at >= now) this.clicks.push(scheduleClick(context, this.clickBus!, at));
     }
-  }
-
-  private click(context: AudioContext, at: number) {
-    const node = context.createOscillator();
-    const gain = context.createGain();
-    node.frequency.value = CLICK_HZ;
-    gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(0.35, at + 0.002);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.035);
-    node.connect(gain).connect(this.clickBus!);
-    node.start(at);
-    node.stop(at + 0.04);
-    this.clicks.push({ at, node });
-  }
-
-  private cancelClicks(from: number) {
-    this.clicks = this.clicks.filter((click) => {
-      if (click.at < from) return true;
-      click.node.disconnect();
-      return false;
-    });
   }
 
   private stop() {
     clearInterval(this.timer);
     this.timer = undefined;
     this.line = null;
-    this.cancelClicks(0);
+    this.countingIn = false;
+    this.clicks = cancelClicks(this.clicks, 0);
     if (this.direct) {
       this.direct.source.stop();
       this.direct.gain.disconnect();
@@ -283,16 +280,6 @@ export class PracticeEngine {
       void this.stretch?.schedule({ output: this.context.currentTime, active: false });
     }
     this.voice = null;
-    this.wakeLock?.release().catch(() => undefined);
-    this.wakeLock = null;
-  }
-
-  /** A locked phone may silence this engine, so keep the screen on while practising. */
-  private holdScreen() {
-    if (this.wakeLock || !("wakeLock" in navigator)) return;
-    navigator.wakeLock.request("screen").then((lock) => {
-      if (this.line && !this.wakeLock) this.wakeLock = lock;
-      else void lock.release();
-    }, () => undefined);
+    this.screen.release();
   }
 }

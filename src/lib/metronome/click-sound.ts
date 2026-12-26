@@ -1,0 +1,69 @@
+const CLICK_HZ = 1046.5;
+/** Browsers slow timers to about one a second in the background, so look further ahead than that. */
+export const HORIZON_SECONDS = 1.3;
+export const PUMP_MS = 100;
+const RESUME_TIMEOUT_MS = 4000;
+
+export type Click = { at: number; node: OscillatorNode };
+
+export function scheduleClick(context: AudioContext, output: AudioNode, at: number): Click {
+  const node = context.createOscillator();
+  const gain = context.createGain();
+  node.frequency.value = CLICK_HZ;
+  gain.gain.setValueAtTime(0.0001, at);
+  gain.gain.exponentialRampToValueAtTime(0.35, at + 0.002);
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.035);
+  node.connect(gain).connect(output);
+  node.start(at);
+  node.stop(at + 0.04);
+  return { at, node };
+}
+
+/** Removes clicks due at or after `from`, and returns the rest. */
+export function cancelClicks(clicks: Click[], from: number): Click[] {
+  return clicks.filter((click) => {
+    if (click.at < from) return true;
+    click.node.disconnect();
+    return false;
+  });
+}
+
+/** Returns null where the browser has no Web Audio. */
+export function createPlaybackContext(): AudioContext | null {
+  const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Context) return null;
+  // Where supported: keeps the phone's silent switch from muting this and not ordinary players.
+  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (session) session.type = "playback";
+  return new Context();
+}
+
+export async function resumeContext(context: AudioContext): Promise<void> {
+  if (context.state === "running") return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    context.resume(),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("The browser did not allow sound.")), RESUME_TIMEOUT_MS); }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/** Keeps the screen on while sounding, because a locked phone may silence Web Audio. */
+export class ScreenHold {
+  private lock: { release: () => Promise<void> } | null = null;
+  private wanted = false;
+
+  hold() {
+    this.wanted = true;
+    if (this.lock || !("wakeLock" in navigator)) return;
+    navigator.wakeLock.request("screen").then((lock) => {
+      if (this.wanted && !this.lock) this.lock = lock;
+      else void lock.release();
+    }, () => undefined);
+  }
+
+  release() {
+    this.wanted = false;
+    this.lock?.release().catch(() => undefined);
+    this.lock = null;
+  }
+}

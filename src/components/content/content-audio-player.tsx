@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { WhatsAppCommunityCard } from "@/components/community/whatsapp-community-card";
+import { TempoControl } from "@/components/content/tempo-control";
 import { Button } from "@/components/ui/button";
 import { trackAnalyticsEvent } from "@/lib/analytics/client-events";
 import { AudioLinkError, DropAudioSession, LINK_TIMEOUT_MS, type AudioLink, type DropAudioState } from "@/lib/audio/drop-audio-session";
@@ -9,12 +10,25 @@ import { downloadWithProgress } from "@/lib/audio/download";
 import type { PracticeTrack } from "@/lib/content/queries";
 import { loadBeatMap, type BeatMap } from "@/lib/metronome/beat-schedule";
 import { PracticeEngine } from "@/lib/metronome/practice-engine";
-import { PracticePlayer, type MetronomeState } from "@/lib/metronome/practice-player";
+import { ClickTrack } from "@/lib/metronome/click-track";
+import { PracticePlayer, type MetronomeState, type PracticeMode } from "@/lib/metronome/practice-player";
+import { bpmForSpeed, clamp, CLICK_DEFAULT_BPM, CLICK_MAX_BPM, CLICK_MIN_BPM, isSteady, speedForBpm, trackBpmRange, type Feel } from "@/lib/metronome/tempo";
 import { reportPlaybackError } from "@/lib/playback/report-playback-error";
 import { routes } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5] as const;
+const MODES: { value: PracticeMode; label: string }[] = [
+  { value: "track", label: "Track only" },
+  { value: "both", label: "Track + click" },
+  { value: "click", label: "Click only" },
+];
+const FEELS: { value: Feel; label: string }[] = [
+  { value: 0.5, label: "Half" },
+  { value: 1, label: "Every beat" },
+  { value: 2, label: "Double" },
+];
+const LABEL = "font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]";
 
 type Props = {
   contentId: string;
@@ -58,10 +72,14 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
   const [error, setError] = useState<string | undefined>();
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
-  const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(1);
+  const [speed, setSpeed] = useState(1);
   const [practiceComplete, setPracticeComplete] = useState(false);
   const [beatMap, setBeatMap] = useState<BeatMap | null>(null);
   const [metronome, setMetronome] = useState<MetronomeState>("off");
+  const [clickOnly, setClickOnly] = useState(false);
+  const [clickBpm, setClickBpm] = useState<number>(CLICK_DEFAULT_BPM);
+  const [feel, setFeel] = useState<Feel>(1);
+  const [countIn, setCountIn] = useState(false);
   const [metronomeProgress, setMetronomeProgress] = useState(0);
   const [metronomeError, setMetronomeError] = useState<string | undefined>();
 
@@ -78,6 +96,7 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
         return session;
       },
       createEngine: (beats, events, trackSeconds) => new PracticeEngine({ beats, trackSeconds, ...events }),
+      createClickTrack: (events) => new ClickTrack(events),
       fetchTrack: (url) => fetchTrack(contentId, url, setMetronomeProgress),
       onState: (nextState, message) => {
         setState(nextState);
@@ -118,7 +137,7 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
   }, [contentId, loadWhenVisible]);
 
   // Beat maps come from the automatic builder (storage), else ship with the app; a drop
-  // without a verified map simply has no metronome.
+  // without a verified map still has Click only.
   useEffect(() => {
     let cancelled = false;
     loadBeatMap(contentId, process.env.NEXT_PUBLIC_SUPABASE_URL, (url) => fetch(url))
@@ -151,6 +170,10 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
     player.play();
   };
 
+  const mode: PracticeMode = clickOnly ? "click" : metronome === "off" ? "track" : "both";
+  /** The track's own tempo as counted: doubled or halved when that is how the player feels it. */
+  const trackBpm = beatMap ? beatMap.medianBpm * feel : null;
+
   const handleSeek = (value: number) => {
     if (duration <= 0) return;
     playerRef.current?.seek(value);
@@ -162,17 +185,40 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
     if (player) handleSeek(Math.max(0, Math.min(duration, player.position + seconds)));
   };
 
-  const changeSpeed = (nextSpeed: (typeof SPEEDS)[number]) => {
+  const changeSpeed = (nextSpeed: number) => {
     playerRef.current?.setSpeed(nextSpeed);
     setSpeed(nextSpeed);
+  };
+
+  const pickSpeed = (nextSpeed: (typeof SPEEDS)[number]) => {
+    changeSpeed(nextSpeed);
     trackAnalyticsEvent("practice_speed_changed", { contentId, speed: nextSpeed });
     trackAnalyticsEvent(`practice_speed_${String(nextSpeed).replace(".", "")}`, { contentId });
   };
 
-  const toggleMetronome = () => {
-    const nextOn = metronome === "off";
-    trackAnalyticsEvent(nextOn ? "metronome_on" : "metronome_off", { contentId });
-    void playerRef.current?.setMetronome(nextOn);
+  const changeClickBpm = (bpm: number) => {
+    playerRef.current?.setClickBpm(bpm);
+    setClickBpm(bpm);
+  };
+
+  const changeMode = (next: PracticeMode) => {
+    if (next === mode) return;
+    // Click only carries on at the tempo the player was practising.
+    if (next === "click" && trackBpm) changeClickBpm(clamp(bpmForSpeed(trackBpm, speed), CLICK_MIN_BPM, CLICK_MAX_BPM));
+    setClickOnly(next === "click");
+    setMetronomeError(undefined);
+    trackAnalyticsEvent("practice_mode_changed", { contentId, mode: next });
+    playerRef.current?.setMode(next);
+  };
+
+  const changeFeel = (next: Feel) => {
+    playerRef.current?.setFeel(next);
+    setFeel(next);
+  };
+
+  const changeCountIn = (on: boolean) => {
+    playerRef.current?.setCountIn(on);
+    setCountIn(on);
   };
 
   const currentIndex = practiceSequence.findIndex((track) => track.id === contentId);
@@ -193,18 +239,38 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
         <div className="min-w-0 flex-1"><p className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">Now practising</p><p className="truncate font-[family-name:var(--font-display)] text-base font-bold">{title}</p></div>
       </div>
 
-      <div className="mt-5"><label className="sr-only" htmlFor={`scrub-${contentId}`}>Seek audio position</label><input id={`scrub-${contentId}`} type="range" min={0} max={duration || 0} step={0.1} value={Math.min(currentTime, duration || 0)} disabled={duration <= 0} onChange={(e) => handleSeek(Number(e.target.value))} className="h-2 w-full cursor-pointer appearance-none rounded-full bg-[var(--color-surface-raised)] accent-[var(--color-brand)] disabled:opacity-40" style={{ background: `linear-gradient(to right, var(--color-brand) ${progress}%, var(--color-surface-raised) ${progress}%)` }} aria-label="Scrub bar" /><div className="mt-2 flex justify-between font-[family-name:var(--font-mono)] text-xs text-[var(--color-text-dim)]"><span>{formatTime(currentTime)}</span><span>{formatTime(duration)}</span></div></div>
+      <div className="mt-5"><label className="sr-only" htmlFor={`scrub-${contentId}`}>Seek audio position</label><input id={`scrub-${contentId}`} type="range" min={0} max={duration || 0} step={0.1} value={Math.min(currentTime, duration || 0)} disabled={duration <= 0 || clickOnly} onChange={(e) => handleSeek(Number(e.target.value))} className="h-2 w-full cursor-pointer appearance-none rounded-full bg-[var(--color-surface-raised)] accent-[var(--color-brand)] disabled:opacity-40" style={{ background: `linear-gradient(to right, var(--color-brand) ${progress}%, var(--color-surface-raised) ${progress}%)` }} aria-label="Scrub bar" /><div className="mt-2 flex justify-between font-[family-name:var(--font-mono)] text-xs text-[var(--color-text-dim)]"><span>{formatTime(currentTime)}</span><span>{formatTime(duration)}</span></div></div>
 
-      <div className="mt-5 flex flex-wrap gap-2" aria-label="Practice navigation"><Button type="button" variant="secondary" size="sm" disabled={duration <= 0} onClick={() => skip(-10)}>Back 10s</Button><Button type="button" variant="secondary" size="sm" disabled={duration <= 0} onClick={() => skip(10)}>Forward 10s</Button>{practiceSequence.length > 0 ? <><Button type="button" variant="ghost" size="sm" disabled={!previous} onClick={() => previous && goToTrack(previous, "previous_track_clicked")}>Previous</Button><Button type="button" variant="ghost" size="sm" disabled={!next} onClick={() => next && goToTrack(next, "next_track_clicked")}>Next</Button></> : null}</div>
+      <div className="mt-5 flex flex-wrap gap-2" aria-label="Practice navigation"><Button type="button" variant="secondary" size="sm" disabled={duration <= 0 || clickOnly} onClick={() => skip(-10)}>Back 10s</Button><Button type="button" variant="secondary" size="sm" disabled={duration <= 0 || clickOnly} onClick={() => skip(10)}>Forward 10s</Button>{practiceSequence.length > 0 ? <><Button type="button" variant="ghost" size="sm" disabled={!previous} onClick={() => previous && goToTrack(previous, "previous_track_clicked")}>Previous</Button><Button type="button" variant="ghost" size="sm" disabled={!next} onClick={() => next && goToTrack(next, "next_track_clicked")}>Next</Button></> : null}</div>
 
-      <fieldset className="mt-5"><legend className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">Speed — pitch preserved</legend><div className="mt-2 flex flex-wrap gap-2">{SPEEDS.map((option) => <Button key={option} type="button" variant={speed === option ? "primary" : "secondary"} size="sm" onClick={() => changeSpeed(option)} aria-pressed={speed === option}>{option}×</Button>)}</div></fieldset>
-      {beatMap ? (
-        <div className="mt-5 flex flex-wrap items-center gap-3">
-          <Button type="button" variant={metronome === "off" ? "secondary" : "primary"} size="sm" onClick={toggleMetronome} aria-pressed={metronome !== "off"}>
-            {metronome === "on" ? "Metronome on" : metronome === "loading" ? `Metronome loading${metronomeProgress > 0 ? ` ${metronomeProgress}%` : "…"}` : "Metronome off"}
-          </Button>
-          <p className="font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]">{metronome === "loading" ? "Getting the clicks ready" : "Follows the track at every speed"}</p>
+      <fieldset className="mt-5">
+        <legend className={LABEL}>Practise with</legend>
+        <div className="mt-2 grid grid-cols-3 gap-2 sm:flex sm:flex-wrap">
+          {MODES.filter((option) => option.value !== "both" || beatMap).map((option) => (
+            <Button key={option.value} type="button" variant={mode === option.value ? "primary" : "secondary"} size="sm" className="px-1 sm:px-4" onClick={() => changeMode(option.value)} aria-pressed={mode === option.value}>{option.label}</Button>
+          ))}
         </div>
+        {metronome === "loading" ? <p className="mt-2 text-sm text-[var(--color-text-muted)]" role="status">Getting the clicks ready{metronomeProgress > 0 ? ` ${metronomeProgress}%` : "…"}</p> : null}
+      </fieldset>
+
+      {mode === "click" ? (
+        <TempoControl id={contentId} bpm={clickBpm} min={CLICK_MIN_BPM} max={CLICK_MAX_BPM} onChange={changeClickBpm} hint={`${CLICK_MIN_BPM} to ${CLICK_MAX_BPM} BPM. The track does not play in this mode.`} />
+      ) : trackBpm && beatMap ? (
+        <TempoControl id={contentId} bpm={bpmForSpeed(trackBpm, speed)} {...trackBpmRange(trackBpm)} onChange={(bpm) => changeSpeed(speedForBpm(trackBpm, bpm))} hint={`Full speed is ${isSteady(beatMap.beats) ? "" : "about "}${Math.round(trackBpm)} BPM. The track follows your tempo, in the same key.`} />
+      ) : null}
+
+      {mode !== "click" ? (
+        <fieldset className="mt-5"><legend className={LABEL}>Speed — pitch preserved</legend><div className="mt-2 grid grid-cols-5 gap-2 sm:flex sm:flex-wrap">{SPEEDS.map((option) => <Button key={option} type="button" variant={speed === option ? "primary" : "secondary"} size="sm" className="px-1 sm:px-4" onClick={() => pickSpeed(option)} aria-pressed={speed === option}>{option}×</Button>)}</div></fieldset>
+      ) : null}
+
+      {mode === "both" ? (
+        <fieldset className="mt-5">
+          <legend className={LABEL}>Click on</legend>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {FEELS.map((option) => <Button key={option.value} type="button" variant={feel === option.value ? "primary" : "secondary"} size="sm" onClick={() => changeFeel(option.value)} aria-pressed={feel === option.value}>{option.label}</Button>)}
+            <label className="ml-1 flex min-h-11 cursor-pointer items-center gap-2 text-sm"><input type="checkbox" checked={countIn} onChange={(e) => changeCountIn(e.target.checked)} className="h-5 w-5 accent-[var(--color-brand)]" />4-beat count-in</label>
+          </div>
+        </fieldset>
       ) : null}
       {metronomeError ? <p className="mt-3 text-sm text-[var(--color-warning)]" role="status">{metronomeError}</p> : null}
       {error ? <p className="mt-3 text-sm text-[var(--color-danger)]" role="alert">{error}</p> : null}
