@@ -33,6 +33,7 @@
     "test:practice-player": "node --experimental-strip-types scripts/test-practice-player.mjs",
     "test:playback-session": "node --experimental-strip-types scripts/test-playback-session.mjs",
     "test:free-sample-and-pricing": "node scripts/test-free-sample-and-pricing.mjs",
+    "test:security-fixes": "node --experimental-strip-types scripts/test-security-fixes.mjs",
     "test:downloads": "node --experimental-strip-types scripts/test-downloads.mjs",
     "test:free-access": "node scripts/test-free-access.mjs",
     "test:whatsapp-community-loop": "node scripts/test-whatsapp-community-loop.mjs",
@@ -44,13 +45,13 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.2",
-    "next": "16.2.6",
+    "next": "16.5.3",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "server-only": "^0.0.1",
     "signalsmith-stretch": "1.3.2",
     "tailwind-merge": "^3.6.0",
-    "zod": "^4.4.3"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -59,7 +60,7 @@
     "@types/react-dom": "^19",
     "drizzle-kit": "^0.31.4",
     "eslint": "^9",
-    "eslint-config-next": "16.2.6",
+    "eslint-config-next": "16.5.3",
     "lighthouse": "^13.4.1",
     "pg": "^8.16.0",
     "playwright": "^1.52.0",

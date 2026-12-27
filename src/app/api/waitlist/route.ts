@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { withinAddressLimit } from "@/lib/security/address-limit";
+import { WAITLIST_MAX_BYTES, waitlistEntrySchema } from "@/lib/security/waitlist-entry";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   hasSupabaseServiceRole,
@@ -7,16 +9,8 @@ import {
 
 export const runtime = "nodejs";
 
-type WaitlistPayload = {
-  email?: string;
-  experienceLevel?: string;
-  styleInterest?: string;
-  note?: string;
-};
-
-function isValidEmail(email: string) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-}
+/** Generous, because phone networks and schools put many people behind one address. */
+const ENTRIES_PER_HOUR = 20;
 
 export async function POST(request: Request) {
   if (!isSupabaseClientConfigured() || !hasSupabaseServiceRole()) {
@@ -26,31 +20,33 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: WaitlistPayload;
+  const raw = await request.text();
+  if (raw.length > WAITLIST_MAX_BYTES) return NextResponse.json({ error: "That is too long." }, { status: 413 });
+  let body: unknown = null;
   try {
-    body = (await request.json()) as WaitlistPayload;
+    body = JSON.parse(raw);
   } catch {
-    return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+    // Refused below.
+  }
+  const entry = waitlistEntrySchema.safeParse(body);
+  if (!entry.success) {
+    const onEmail = entry.error.issues.some((issue) => issue.path[0] === "email" || issue.path.length === 0);
+    return NextResponse.json({ error: onEmail ? "Enter a valid email address." : "One of your answers is too long." }, { status: 400 });
+  }
+  if (!(await withinAddressLimit(request, "waitlist_attempt", ENTRIES_PER_HOUR))) {
+    return NextResponse.json({ error: "Please wait before trying again." }, { status: 429 });
   }
 
-  const email = body.email?.trim().toLowerCase();
-  if (!email || !isValidEmail(email)) {
-    return NextResponse.json(
-      { error: "Enter a valid email address." },
-      { status: 400 },
-    );
-  }
-
-  const admin = createAdminClient();
-  const { error } = await admin.from("waitlist").upsert(
+  // An entry already there is kept: anyone can type someone else's email.
+  const { error } = await createAdminClient().from("waitlist").upsert(
     {
-      email,
-      experience_level: body.experienceLevel?.trim() || null,
-      style_interest: body.styleInterest?.trim() || null,
-      note: body.note?.trim() || null,
+      email: entry.data.email,
+      experience_level: entry.data.experienceLevel,
+      style_interest: entry.data.styleInterest,
+      note: entry.data.note,
       source: "waitlist_page",
     },
-    { onConflict: "email" },
+    { onConflict: "email", ignoreDuplicates: true },
   );
 
   if (error) {

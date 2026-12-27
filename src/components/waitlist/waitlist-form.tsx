@@ -160,6 +160,7 @@ export function WaitlistForm() {
         </label>
         <textarea
           id="waitlist-note"
+          maxLength={1000}
           rows={3}
           value={note}
           onChange={(e) => setNote(e.target.value)}

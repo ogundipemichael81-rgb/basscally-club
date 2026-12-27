@@ -3,6 +3,7 @@ import { isAdminEmail } from "@/lib/admin/allowlist";
 import { updateSession } from "@/lib/supabase/middleware";
 import { routes } from "@/lib/routes";
 import { AUTH_FLOW_COOKIE, readAuthFlow } from "@/lib/auth/flow-cookie";
+import { safeMemberNextPath } from "@/lib/security/safe-next";
 
 const MOCK_COOKIE_NAME = "basscally_mock_user_id";
 const MOCK_ADMIN_ID = "mock-admin-michael";
@@ -118,8 +119,7 @@ export async function middleware(request: NextRequest) {
     }
 
     if (user) {
-      const next = request.nextUrl.searchParams.get("next");
-      const safeNext = next?.startsWith("/") && !next.startsWith("//") && !next.startsWith("/admin") && !next.startsWith("/api/admin") ? next : routes.member.dashboard;
+      const safeNext = safeMemberNextPath(request.nextUrl.searchParams.get("next")) ?? routes.member.dashboard;
       return NextResponse.redirect(new URL(`/auth/continue?next=${encodeURIComponent(safeNext)}`, request.url));
     }
 
