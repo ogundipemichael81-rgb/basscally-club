@@ -14,10 +14,10 @@ export default function PhoneTestPage() {
     <main className="mx-auto max-w-3xl px-4 py-8">
       <h1 className="font-[family-name:var(--font-display)] text-3xl font-black">Phone test</h1>
       <ol className="my-5 list-decimal space-y-2 pl-5 text-sm text-[var(--color-text-muted)]">
-        <li>Plug in wired headphones and put your phone near your amp.</li>
-        <li>Open Recording settings and press Calibrate. Wait for four clicks, then play one short note on each of the next four.</li>
-        <li>Press Record, play for a few bars, then press Stop.</li>
-        <li>Press &quot;Me + track and click&quot;. Your notes should sit on the click as you played them.</li>
+        <li>Without headphones, speaker up: press Record. After the first clicks the sound should go off and a light should flash. Play along to it, then press Stop.</li>
+        <li>Press Me only: just your bass. Press Me + track and click: the click comes back once, in time.</li>
+        <li>With wired headphones: do the same. The sound should stay on.</li>
+        <li>Press Save a copy and try Just me and Me + click. Try changing the Mic beside Record.</li>
       </ol>
       <ContentAudioPlayer contentId={FREE_SAMPLE} title="LICKS | SHARAY REED" sample memberId="phone-test" startAt={{ speed: 1, mode: "both" }} />
     </main>
