@@ -63,7 +63,7 @@ const valueCards = [
 ] as const;
 
 const howItWorksSteps = [
-  { id: "how-join", step: "Step 01", strong: "Start My Free Trial", rest: " during Founding Week." },
+  { id: "how-join", step: "Step 01", strong: "Create a free account", rest: ". No card needed." },
   {
     id: "how-email",
     step: "Step 02",
@@ -256,7 +256,7 @@ export function LandingSections() {
             size="lg"
             className="landing-cta-glow group mx-auto mt-8 w-full max-w-md sm:w-auto"
           >
-            Start My Free Trial
+            Join Basscally Hub
             <IconArrowRight className="transition-transform duration-[var(--motion-fast)] ease-[var(--ease-out)] group-hover:translate-x-0.5 motion-reduce:transition-none" />
           </ButtonLink>
         </div>

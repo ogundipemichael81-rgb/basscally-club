@@ -8,7 +8,8 @@ export const LEGAL_COMPANY_NAME = "Basscally Ltd";
 export const LEGAL_COMPANY_NUMBER = "16656420";
 export const LEGAL_ADDRESS_LINE =
   "Registered in England & Wales, Company No. 16656420. Registered office address available on request.";
-export const LEGAL_LAST_UPDATED = "17 May 2026";
+/** When the Terms and Refund Policy were changed to describe free membership. */
+const FREE_TERMS_UPDATED = "27 December 2026";
 const PRIVACY_LAST_UPDATED = "26 December 2026";
 export const LEGAL_EFFECTIVE_DATE = "17 May 2026";
 
@@ -350,9 +351,9 @@ export const termsOfService: LegalDocument = {
   title: "Terms of Service",
   metaTitle: "Terms of Service",
   metaDescription:
-    "Terms for using Basscally Hub, including subscriptions, payments through Lemon Squeezy, and member access.",
-  lastUpdated: LEGAL_LAST_UPDATED,
-  effectiveDate: LEGAL_EFFECTIVE_DATE,
+    "Terms for using Basscally Hub, including free membership, member access, and use of practice content.",
+  lastUpdated: FREE_TERMS_UPDATED,
+  effectiveDate: FREE_TERMS_UPDATED,
   intro: [
     {
       type: "paragraph",
@@ -360,7 +361,7 @@ export const termsOfService: LegalDocument = {
     },
     {
       type: "paragraph",
-      text: "By creating an account, subscribing, or using the Service, you agree to these Terms. If you do not agree, do not use the Service.",
+      text: "By creating an account or using the Service, you agree to these Terms. If you do not agree, do not use the Service.",
     },
     {
       type: "paragraph",
@@ -374,7 +375,7 @@ export const termsOfService: LegalDocument = {
       blocks: [
         {
           type: "paragraph",
-          text: "Basscally Hub is a paid online membership that gives you access to digital bass practice content (for example audio drops, grooves, and related materials) through our website.",
+          text: "Basscally Hub is a **free online membership** that gives you access to digital bass practice content (for example audio drops, grooves, and related materials) through our website.",
         },
         {
           type: "paragraph",
@@ -393,7 +394,7 @@ export const termsOfService: LegalDocument = {
         { type: "paragraph", text: "You must be at least **16** years old to use the Service." },
         {
           type: "paragraph",
-          text: "If you are **16 or 17**, you confirm that a parent or legal guardian has given permission for you to subscribe and that they have read these Terms on your behalf.",
+          text: "If you are **16 or 17**, you confirm that a parent or legal guardian has given permission for you to join and that they have read these Terms on your behalf.",
         },
         {
           type: "paragraph",
@@ -410,7 +411,7 @@ export const termsOfService: LegalDocument = {
           type: "list",
           items: [
             "Access is provided through a **magic link** or other sign-in method we support, tied to your email address.",
-            "Membership access depends on an **active, paid subscription** (or other access we expressly grant).",
+            "Membership access requires a **free account**. We do not ask for a card or any payment details.",
             "You must not share login details or broadly redistribute member content in ways that breach the Intellectual property section.",
             "We may suspend or close accounts that break these Terms or abuse the Service.",
           ],
@@ -419,55 +420,37 @@ export const termsOfService: LegalDocument = {
     },
     {
       id: "payments",
-      title: "Subscriptions and payments",
+      title: "Free membership and any future paid plans",
       blocks: [
         {
           type: "paragraph",
-          text: "**Plans and pricing** are shown on our pricing page at the time you subscribe. Prices include applicable taxes where Lemon Squeezy collects them as merchant of record.",
+          text: "Basscally Hub is currently **free**. There is no subscription, no trial period and no automatic charge.",
         },
-        { type: "subheading", text: "Payment processing" },
-        {
-          type: "list",
-          items: [
-            "Subscriptions are sold and billed through **Lemon Squeezy**, which acts as **merchant of record** where applicable to the checkout.",
-            "**Basscally does not store your card details.** Payment details are handled by Lemon Squeezy under their terms and privacy policy.",
-            "By subscribing, you authorise recurring charges according to your plan (for example monthly or annual) until you cancel.",
-          ],
-        },
-        { type: "subheading", text: "Renewals" },
-        {
-          type: "list",
-          items: [
-            "Subscriptions renew automatically at the end of each billing period unless you cancel before renewal.",
-            "Failed payments may lead to restricted access or cancellation after any grace period we or Lemon Squeezy apply.",
-          ],
-        },
-        { type: "subheading", text: "Changes to price or plans" },
         {
           type: "paragraph",
-          text: "We may change prices or plans for **new** subscribers. We will give reasonable notice before price changes affect **existing** subscribers where required by law or your plan terms.",
+          text: "We may offer paid plans or features in the future. If we do:",
+        },
+        {
+          type: "list",
+          items: [
+            "We will show the price and any extra terms clearly **before** you decide.",
+            "You will only be charged if you **actively choose** a paid plan. A free account will never become a paid one automatically.",
+            "We will give reasonable notice before any content or feature you use for free stops being free.",
+          ],
         },
       ],
     },
     {
       id: "cancellation",
-      title: "Cancellation and end of access",
+      title: "Closing your account",
       blocks: [
         {
           type: "paragraph",
-          text: "You may cancel your subscription through the **Lemon Squeezy customer portal** or other cancellation method we link from your account.",
-        },
-        { type: "subheading", text: "After you cancel" },
-        {
-          type: "list",
-          items: [
-            "You **keep access until the end of your current paid billing period** (unless we state otherwise at cancellation or the law requires different treatment).",
-            "We do **not** provide **pro-rata refunds** for unused time in a billing period, except where **required by law** or where we agree in **good faith** in a specific case (see our Refund Policy).",
-          ],
+          text: `You can stop using the Service at any time. To close your account, email **${LEGAL_SUPPORT_EMAIL}** from the address on the account.`,
         },
         {
           type: "paragraph",
-          text: "When your paid period ends, member content and downloads will no longer be available unless you subscribe again.",
+          text: "Once your account is closed, member content and downloads will no longer be available through the Service.",
         },
       ],
     },
@@ -480,7 +463,7 @@ export const termsOfService: LegalDocument = {
           type: "list",
           items: [
             "You have statutory rights in relation to digital content and services. These Terms do not affect those rights.",
-            "**Immediate access:** When you subscribe, you may get **immediate digital access** to member content. At checkout we will explain that this can affect your **right to cancel** under the Consumer Contracts Regulations 2013 and related rules — including that you may **lose the right to withdraw** once digital content is supplied with your agreement and acknowledgement, as explained at checkout and under applicable law.",
+            "**Free membership:** You can stop using the Service and close your account at any time. There is nothing to pay and no notice period.",
             `If content is faulty or not as described, you may have remedies under the Consumer Rights Act 2015. Contact **${LEGAL_SUPPORT_EMAIL}**.`,
           ],
         },
@@ -495,7 +478,7 @@ export const termsOfService: LegalDocument = {
           type: "list",
           items: [
             "Basscally Ltd and its licensors own the Service, branding, and member content (including audio and artwork).",
-            "Your subscription gives you a **personal, non-exclusive, non-transferable licence** to access and use member content **for your own private practice** while your subscription is active.",
+            "Your membership gives you a **personal, non-exclusive, non-transferable licence** to access and use member content **for your own private practice** while you are a member.",
             "You must **not**: copy, resell, publicly perform, broadcast, redistribute, or upload member content for others; use content in commercial releases without separate written permission; or remove copyright notices.",
           ],
         },
@@ -537,7 +520,7 @@ export const termsOfService: LegalDocument = {
         },
         {
           type: "paragraph",
-          text: "We may change features, content formats, or the intended release schedule. We may discontinue the Service with reasonable notice where practicable; if we shut down paid access entirely, we will treat active subscribers fairly and in line with law and our Refund Policy.",
+          text: "We may change features, content formats, or the intended release schedule. We may discontinue the Service with reasonable notice where practicable; if we do, we will treat members fairly and in line with the law.",
         },
       ],
     },
@@ -575,7 +558,7 @@ export const termsOfService: LegalDocument = {
     },
     {
       id: "ending",
-      title: "Ending your account",
+      title: "Suspension and termination",
       blocks: [
         {
           type: "paragraph",
@@ -583,7 +566,7 @@ export const termsOfService: LegalDocument = {
         },
         {
           type: "paragraph",
-          text: "You may stop using the Service at any time and cancel your subscription as described in the Cancellation section.",
+          text: "You may stop using the Service at any time and close your account as described in the Closing your account section.",
         },
         {
           type: "paragraph",
@@ -641,13 +624,17 @@ export const refundPolicy: LegalDocument = {
   title: "Refund Policy",
   metaTitle: "Refund Policy",
   metaDescription:
-    "How refunds and cancellations work for Basscally Hub subscriptions billed through Lemon Squeezy.",
-  lastUpdated: LEGAL_LAST_UPDATED,
-  effectiveDate: LEGAL_EFFECTIVE_DATE,
+    "How refunds work for Basscally Hub, which is currently free to join.",
+  lastUpdated: FREE_TERMS_UPDATED,
+  effectiveDate: FREE_TERMS_UPDATED,
   intro: [
     {
       type: "paragraph",
-      text: `This Refund Policy explains how refunds work for **Basscally Hub** subscriptions operated by **${LEGAL_COMPANY_NAME}**.`,
+      text: "**Basscally Hub is currently free to join, so there is normally nothing to refund.** The rest of this policy applies only to payments you have made to us, now or in the future.",
+    },
+    {
+      type: "paragraph",
+      text: `This Refund Policy explains how refunds work for any paid **Basscally Hub** subscription operated by **${LEGAL_COMPANY_NAME}**.`,
     },
     {
       type: "paragraph",
@@ -665,7 +652,7 @@ export const refundPolicy: LegalDocument = {
       blocks: [
         {
           type: "paragraph",
-          text: "Basscally Hub is a **digital membership** with **immediate access** to online content after payment. Because of that:",
+          text: "A paid plan would be a **digital membership** with **immediate access** to online content after payment. Because of that:",
         },
         {
           type: "list",

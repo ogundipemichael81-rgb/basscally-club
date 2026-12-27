@@ -22,7 +22,7 @@ const faqItems = [
   },
   {
     q: "I'm not in the UK or US. Does this work for me?",
-    a: "Yes. We accept payments globally through Lemon Squeezy. Members are joining from Africa, Europe, Asia, Latin America, and beyond.",
+    a: "Yes. It is free wherever you are. Members are joining from Africa, Europe, Asia, Latin America, and beyond.",
   },
   {
     q: "Can I download the files or only stream?",
