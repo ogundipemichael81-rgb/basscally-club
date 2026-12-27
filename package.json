@@ -9,7 +9,6 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test:recovery-request": "node scripts/test-recovery-request-guard.mjs",
     "test:encoding-source": "node scripts/test-encoding-source.mjs",
     "bh:status": "python scripts/basscally-autopilot-controller.py status",
     "bh:next": "python scripts/basscally-autopilot-controller.py next",
