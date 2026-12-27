@@ -35,7 +35,6 @@ export class PracticeEngine {
   private stretch: StretchNode | null = null;
   private trackBus: GainNode | null = null;
   private clickBus: GainNode | null = null;
-  private copy: AudioNode | null = null;
   private stretchGain: GainNode | null = null;
   private direct: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
   private voice: Voice | null = null;
@@ -174,24 +173,6 @@ export class PracticeEngine {
   setClicks(on: boolean) {
     this.clicksOn = on;
     this.refreshClicks();
-  }
-
-  /** Sends a copy of everything that is played to `node`, or stops doing so. */
-  copyTo(node: AudioNode | null) {
-    for (const bus of [this.trackBus, this.clickBus]) {
-      if (!bus) continue;
-      if (this.copy) bus.disconnect(this.copy);
-      if (node) bus.connect(node);
-      // Both speakers then play the same thing, which is what take-clean.ts can recognise.
-      bus.channelCount = node ? 1 : 2;
-      bus.channelCountMode = node ? "explicit" : "max";
-    }
-    this.copy = node;
-  }
-
-  /** When the clicks sound, in seconds after the track passes `position`. */
-  clicksAfter(position: number, rate: number, feel: Feel, seconds: number): number[] {
-    return beatsWithFeel(this.options.beats, feel).map((beat) => (beat - position) / rate).filter((at) => at > -0.001 && at < seconds);
   }
 
   /** Click on every beat, every other beat, or twice a beat. */

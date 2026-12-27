@@ -15,6 +15,8 @@ export type Take = {
   /** Loudest point, 0 to 1. */
   peak: number;
   mode: PracticeMode;
+  /** False when the microphone did not hear the click, so playing it back adds the click. */
+  clickIn?: boolean;
   /** Track position of the first beat. */
   position: number;
   speed: number;

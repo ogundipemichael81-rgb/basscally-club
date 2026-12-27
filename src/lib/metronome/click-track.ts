@@ -14,7 +14,6 @@ export class ClickTrack {
   private readonly screen = new ScreenHold();
   private context: AudioContext | null = null;
   private output: GainNode | null = null;
-  private copy: AudioNode | null = null;
   private clicks: Click[] = [];
   private nextClick = 0;
   private bpm = 0;
@@ -69,13 +68,6 @@ export class ClickTrack {
     this.clicks = cancelClicks(this.clicks, now);
     this.nextClick = nextClickAfterChange(now, unheard, old, bpm);
     this.pump();
-  }
-
-  /** Sends a copy of the clicks to `node`, or stops doing so. */
-  copyTo(node: AudioNode | null) {
-    if (this.copy) this.output?.disconnect(this.copy);
-    if (node) this.output?.connect(node);
-    this.copy = node;
   }
 
   stop() {

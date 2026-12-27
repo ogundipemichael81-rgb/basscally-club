@@ -4,12 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ClickTrack } from "@/lib/metronome/click-track";
 import { mixClick, resumeContext } from "@/lib/metronome/click-sound";
-import { TakeError, type PracticeMode, type PracticePlayer, type TakeStart } from "@/lib/metronome/practice-player";
+import { TakeError, type PracticePlayer, type TakeStart } from "@/lib/metronome/practice-player";
 import { closeMic, listInputs, micProblem, openMic, savedInput, savedInputName, savedOffsetMs, saveInput, saveOffsetMs, type AudioInput } from "@/lib/recording/mic";
 import { measureOffset, OFFSET_LIMIT_MS, OFFSET_STEP_MS, takeWav, toOffsetMs } from "@/lib/recording/take-align";
-import { Fft } from "@/lib/recording/fft";
-import { CLEAN_FFT_SIZE, cleanTake, type Cleaned } from "@/lib/recording/take-clean";
-import { likelyDelay, TakeCapture, type Captured } from "@/lib/recording/take-capture";
+import { clickHeard } from "@/lib/recording/click-heard";
+import { likelyDelay, TakeCapture } from "@/lib/recording/take-capture";
 import { addTake, deleteTake, listTakes, TAKES_KEPT, type Take } from "@/lib/recording/take-store";
 
 const MAX_SECONDS = 180;
@@ -17,21 +16,22 @@ const SHORTEST_SECONDS = 0.5;
 const TOO_QUIET = 0.01;
 /** Kept before the start of a take, so its timing can still be moved. */
 const LEAD_SECONDS = 0.25;
+const SAVE_RATE = 48_000;
 const CALIBRATION_BPM = 90;
 const CALIBRATION_NOTES = 4;
 const LABEL = "font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]";
-const BACKING: Record<PracticeMode, string> = { track: "Me + track", both: "Me + track and click", click: "Me + click" };
 
 type Phase = "idle" | "starting" | "recording" | "saving" | "calibrating";
 type Props = {
   contentId: string;
   memberId: string;
   title: string;
-  mode: PracticeMode;
   /** The track or clicks are still loading. */
   disabled: boolean;
   getPlayer: () => PracticePlayer | null;
-  /** Speed, mode and position must not change during a take. */
+  /** Takes are made to the click alone, at the tempo being practised. */
+  onClickOnly: () => void;
+  /** Tempo, mode and position must not change during a take. */
   onLock: (locked: boolean) => void;
   onTakeStarted: () => void;
 };
@@ -46,28 +46,17 @@ function describe(take: Take): string {
   return `${new Date(take.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${clock(take.seconds)} · ${tempo}`;
 }
 
-/** Takes the speaker's sound out of the recording, away from the page so it does not freeze. */
-function clean({ mic, sent, sampleRate }: Captured): Promise<Cleaned> {
-  return new Promise<Cleaned>((resolve, reject) => {
-    const worker = new Worker(new URL("../../lib/recording/clean-worker.ts", import.meta.url), { type: "module" });
-    worker.onmessage = ({ data }: MessageEvent<Cleaned>) => { worker.terminate(); resolve(data); };
-    worker.onerror = () => { worker.terminate(); reject(new Error("The worker did not start.")); };
-    worker.postMessage({ mic, sent, sampleRate });
-  }).catch(() => cleanTake(new Fft(CLEAN_FFT_SIZE), mic, sent, sampleRate));
-}
-
 /** Record yourself and listen back. Everything stays in this browser: nothing here uses the network. */
-export function TakePanel({ contentId, memberId, title, mode, disabled, getPlayer, onLock, onTakeStarted }: Props) {
+export function TakePanel({ contentId, memberId, title, disabled, getPlayer, onLock, onClickOnly, onTakeStarted }: Props) {
   const owner = `${memberId}:${contentId}`;
   const [phase, setPhase] = useState<Phase>("idle");
   const [seconds, setSeconds] = useState(0);
   const [takes, setTakes] = useState<Take[]>([]);
-  const [listening, setListening] = useState<{ id: string; backing: boolean } | null>(null);
+  const [listening, setListening] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [inputs, setInputs] = useState<AudioInput[]>([]);
   const [input, setInput] = useState("");
   const [offsetMs, setOffsetMs] = useState(0);
-  const [saving, setSaving] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; problem?: boolean } | null>(null);
   /** Whatever is using the microphone now, and how to drop it at once. */
   const cancelRef = useRef<(() => void) | null>(null);
@@ -135,17 +124,17 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
     onLock(true);
     try {
       player.pause();
+      onClickOnly();
       const context = player.openTakeClock();
       const opened = await open(context);
       ({ stream } = opened);
-      await player.loadForTake(mode);
       if (cancelled) { closeMic(stream); return; }
       await resumeContext(context);
       capture = new TakeCapture(context, stream);
       await capture.start();
       if (cancelled) return;
       const taken = capture;
-      const start = await player.startTake(taken.guide, () => {
+      const start = await player.startTake(() => {
         clearInterval(timer);
         cancelRef.current = null;
         // The browser's own figure for the delay is only settled once sound has been running.
@@ -153,11 +142,11 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
         void save(taken, stream, start, opened.used);
       });
       onTakeStarted();
-      setSeconds(Math.min(0, context.currentTime - start.at + 0.3));
+      setSeconds(0);
       setPhase("recording");
       timer = setInterval(() => {
         const passed = context.currentTime - start.at;
-        setSeconds(passed);
+        setSeconds(Math.max(0, passed));
         if (passed >= MAX_SECONDS) player.pause();
       }, 200);
     } catch (error) {
@@ -178,22 +167,23 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
       const first = start.at - captured.from;
       const length = Math.min(MAX_SECONDS, captured.mic.length / sampleRate - first);
       if (length < SHORTEST_SECONDS) {
-        setMessage({ text: "Stopped before the first beat, so nothing was kept." });
+        setMessage({ text: "That was too short to keep." });
         return;
       }
-      const { samples, heard, delaySeconds } = await clean(captured);
+      const { mic: samples } = captured;
+      const beat = 60 / start.bpm;
+      const heard = clickHeard(samples, sampleRate, Array.from({ length: Math.ceil(length / beat) }, (_, i) => first + i * beat));
       if (heard) {
-        // The microphone heard the speaker, so the delay is known exactly: no need to calibrate.
-        const ms = toOffsetMs(delaySeconds);
+        // The delay is then known, so takes with headphones on this input line up as well.
+        const ms = toOffsetMs(heard.delaySeconds);
         setOffsetMs(ms);
         saveOffsetMs(used, ms);
       }
       const startSeconds = Math.min(LEAD_SECONDS, first);
       const audio = takeWav(samples, sampleRate, first - startSeconds, startSeconds + length);
       const peak = loudest(samples.subarray(Math.round(first * sampleRate)));
-      const { mode: takeMode, position, speed, bpm, feel } = start;
       try {
-        setTakes(await addTake({ id: crypto.randomUUID(), owner, createdAt: Date.now(), audio, type: "audio/wav", startSeconds, seconds: length, peak, mode: takeMode, position, speed, bpm, feel }));
+        setTakes(await addTake({ id: crypto.randomUUID(), owner, createdAt: Date.now(), audio, type: "audio/wav", startSeconds, seconds: length, peak, mode: "click", clickIn: heard !== null, position: 0, speed: 1, bpm: start.bpm, feel: 1 }));
       } catch {
         throw new TakeError("This browser could not save the take. Free some space, or leave private browsing, and try again.");
       }
@@ -207,10 +197,10 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
     }
   };
 
-  const listen = async (take: Take, backing: boolean) => {
+  const listen = async (take: Take) => {
     const player = getPlayer();
     if (!player) return;
-    if (listening?.id === take.id && listening.backing === backing) {
+    if (listening === take.id) {
       player.stopTakePlayback();
       setListening(null);
       return;
@@ -218,13 +208,13 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
     setMessage(null);
     try {
       const playing = player.playTake(take, {
-        backing,
+        addClick: take.clickIn === false,
         gain: playbackGain(take),
         offsetSeconds: offsetMs / 1000,
         decode: (context) => context.decodeAudioData(take.audio.slice(0)),
         onOver: () => setListening(null),
       });
-      setListening({ id: take.id, backing });
+      setListening(take.id);
       await playing;
     } catch {
       setListening(null);
@@ -232,23 +222,18 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
     }
   };
 
-  const download = async (take: Take, withClick: boolean) => {
-    setSaving(null);
-    const context = new OfflineAudioContext(1, 1, 48_000);
+  const download = async (take: Take) => {
+    const context = new OfflineAudioContext(1, 1, SAVE_RATE);
     const samples = (await context.decodeAudioData(take.audio.slice(0))).getChannelData(0);
-    let wav: ArrayBuffer;
-    if (withClick) {
-      const from = Math.round((take.startSeconds + offsetMs / 1000) * 48_000);
-      const mix = Float32Array.from({ length: Math.min(samples.length - from, Math.round(take.seconds * 48_000)) }, (_, i) => (samples[from + i] ?? 0) * playbackGain(take));
-      for (const at of getPlayer()?.clicksDuring(take, take.seconds) ?? []) mixClick(mix, 48_000, at);
-      wav = takeWav(mix, 48_000, 0, take.seconds);
-    } else {
-      wav = takeWav(samples, 48_000, take.startSeconds + offsetMs / 1000, take.seconds);
-    }
+    const addClick = take.clickIn === false;
+    const from = Math.round((take.startSeconds + (addClick ? offsetMs / 1000 : 0)) * SAVE_RATE);
+    const out = Float32Array.from({ length: Math.round(take.seconds * SAVE_RATE) }, (_, i) => (samples[from + i] ?? 0) * playbackGain(take));
+    if (addClick) for (let at = 0; at < take.seconds; at += 60 / take.bpm) mixClick(out, SAVE_RATE, at);
+    const wav = takeWav(out, SAVE_RATE, 0, take.seconds);
     const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${title.replace(/[^\p{L}\p{N}]+/gu, " ").trim()} - my take${withClick ? " with click" : ""}.wav`;
+    link.download = `${title.replace(/[^\p{L}\p{N}]+/gu, " ").trim()} - my take.wav`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
@@ -259,7 +244,7 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
       return;
     }
     setConfirming(null);
-    if (listening?.id === take.id) getPlayer()?.stopTakePlayback();
+    if (listening === take.id) getPlayer()?.stopTakePlayback();
     await deleteTake(take.id).catch(() => undefined);
     setTakes(await listTakes(owner).catch(() => []));
   };
@@ -332,7 +317,7 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
   };
 
   const busy = phase !== "idle";
-  const status = phase === "starting" ? "Getting ready…" : phase === "saving" ? "Saving your take…" : phase === "recording" ? (seconds < 0 ? "Counting in…" : `Recording ${clock(seconds)} of ${clock(MAX_SECONDS)}`) : null;
+  const status = phase === "starting" ? "Getting ready…" : phase === "saving" ? "Saving your take…" : phase === "recording" ? `Recording ${clock(seconds)} of ${clock(MAX_SECONDS)}` : null;
 
   return (
     <section aria-label="Record yourself" className="mt-6 border-t border-[var(--color-border)] pt-5">
@@ -348,7 +333,7 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
           </select>
         </label>
       </div>
-      <p className="mt-2 text-sm text-[var(--color-text-muted)]" role="status">{phase === "recording" ? <span aria-hidden="true" className="mr-2 inline-block size-3 rounded-full bg-[var(--color-success)] align-[-1px]" /> : null}{status ?? "Turn your amp on and put your phone or laptop near it. Wear wired headphones so the track stays out of your recording."}</p>
+      <p className="mt-2 text-sm text-[var(--color-text-muted)]" role="status">{phase === "recording" ? <span aria-hidden="true" className="mr-2 inline-block size-3 rounded-full bg-[var(--color-success)] align-[-1px]" /> : null}{status ?? "Listen to the track and learn it first. Recording plays the click only, at your tempo, and saves it with your playing. Turn your amp on and put your phone or laptop near it."}</p>
       {message ? <p className={`mt-3 text-sm ${message.problem ? "text-[var(--color-warning)]" : "text-[var(--color-text-muted)]"}`} role={message.problem ? "alert" : "status"}>{message.text}</p> : null}
 
       {takes.length > 0 ? (
@@ -358,20 +343,10 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
               <li key={take.id} className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-3">
                 <p className="text-sm">{describe(take)}</p>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {[false, true].map((backing) => {
-                    const on = listening?.id === take.id && listening.backing === backing;
-                    return <Button key={String(backing)} type="button" size="sm" variant={on ? "primary" : "secondary"} disabled={busy} aria-pressed={on} onClick={() => void listen(take, backing)}>{on ? "Stop" : backing ? BACKING[take.mode] : "Me only"}</Button>;
-                  })}
-                  <Button type="button" size="sm" variant="ghost" disabled={busy} aria-expanded={saving === take.id} onClick={() => setSaving(saving === take.id ? null : take.id)}>Save a copy</Button>
+                  <Button type="button" size="sm" variant={listening === take.id ? "primary" : "secondary"} disabled={busy} onClick={() => void listen(take)}>{listening === take.id ? "Stop" : "Play"}</Button>
+                  <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void download(take)}>Save a copy</Button>
                   <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void remove(take)} onBlur={() => setConfirming(null)}>{confirming === take.id ? "Delete for good?" : "Delete"}</Button>
                 </div>
-                {saving === take.id ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <span className="text-sm text-[var(--color-text-muted)]">Save</span>
-                    <Button type="button" size="sm" variant="secondary" onClick={() => void download(take, false)}>Just me</Button>
-                    <Button type="button" size="sm" variant="secondary" onClick={() => void download(take, true)}>Me + click</Button>
-                  </div>
-                ) : null}
               </li>
             ))}
           </ul>
@@ -388,7 +363,7 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={() => void calibrate()}>Calibrate</Button>
-            <p className="min-w-0 flex-1 basis-56 text-sm text-[var(--color-text-muted)]">If your takes sound early or late, play four notes on the click and we will set the timing.</p>
+            <p className="min-w-0 flex-1 basis-56 text-sm text-[var(--color-text-muted)]">For headphones or an interface: if your playing sounds early or late, play four notes on the click and we will set the timing.</p>
           </div>
         </fieldset>
       </details>

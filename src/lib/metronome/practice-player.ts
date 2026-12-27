@@ -8,7 +8,7 @@ export type MetronomeState = "off" | "loading" | "on";
 export type PracticeMode = "track" | "both" | "click";
 
 /** When a take starts, and everything needed to play along with it again. */
-export type TakeStart = Pick<Take, "mode" | "position" | "speed" | "bpm" | "feel"> & { at: number };
+export type TakeStart = { at: number; bpm: number };
 
 type SessionEvents = {
   onState: (state: DropAudioState, message?: string) => void;
@@ -35,7 +35,6 @@ export const METRONOME_MAX_SECONDS = 10 * 60;
 const METRONOME_TOO_LONG = "The metronome works on tracks up to 10 minutes long. This track still plays without it.";
 const CLICK_FAILED = "The metronome could not start. Press Play to try again.";
 const TIME_UPDATE_MS = 200;
-const TRACK_TOO_LONG = "Recording works on tracks up to 10 minutes long, or with Click only.";
 
 /** A problem that can be shown to the member as it is. */
 export class TakeError extends Error {}
@@ -76,7 +75,7 @@ export class PracticePlayer {
   private token = 0;
   /** Set while a take is being recorded: called once, whatever stops the sound. */
   private onTakeOver: (() => void) | null = null;
-  private playback: { context: AudioContext; source: AudioBufferSourceNode | null; buffer: AudioBuffer; gain: number; at: number; take: Take; backing: boolean; onOver: () => void } | null = null;
+  private playback: { context: AudioContext; source: AudioBufferSourceNode | null; buffer: AudioBuffer; gain: number; at: number; take: Take; addClick: boolean; onOver: () => void } | null = null;
 
   constructor(options: Options) {
     this.options = options;
@@ -214,91 +213,42 @@ export class PracticePlayer {
     this.engine?.setFeel(feel);
   }
 
-  /** The clock a take is recorded against. Call directly from the tap. */
+  /** The clock a take is recorded against. Takes are only made in Click only. Call directly from the tap. */
   openTakeClock(): AudioContext {
-    const context = this.clickOnly ? this.clickTrack.open() : this.engine?.unlock();
+    const context = this.clickTrack.open();
     if (!context) throw new Error("This browser has no Web Audio.");
     return context;
   }
 
-  /** The track must be fully loaded before it can be recorded or played against a take. */
-  async loadForTake(mode: PracticeMode): Promise<void> {
-    if (mode === "click") return;
-    if (Math.max(this.trackSeconds, this.session.audio.duration || 0) > METRONOME_MAX_SECONDS) throw new TakeError(TRACK_TOO_LONG);
-    await this.engine!.load(() => this.options.fetchTrack(this.session.currentUrl));
-  }
-
-  /**
-   * Plays the current mode, always through Web Audio so that all share one clock. A copy of
-   * everything played goes to `guide`.
-   */
-  async startTake(guide: AudioNode, onOver: () => void): Promise<TakeStart> {
+  /** Plays the click for a take. `onOver` is called once, whatever stops it. */
+  async startTake(onOver: () => void): Promise<TakeStart> {
     this.stopTakePlayback();
     const token = ++this.token;
-    if (this.clickOnly) {
-      const { clickBpm } = this;
-      this.clickTrack.copyTo(guide);
-      const first = await this.clickTrack.start(clickBpm);
-      if (token !== this.token) throw new Error("Stopped while starting.");
-      this.onTakeOver = onOver;
-      this.setState("playing");
-      return { mode: "click", at: first, position: 0, speed: 1, bpm: clickBpm, feel: 1 };
-    }
-    const engine = this.engine!;
-    const { audio } = this.session;
-    const clicks = this.metronome === "on";
-    const position = audio.ended || audio.currentTime > engine.duration - 1 ? 0 : audio.currentTime;
-    engine.copyTo(guide);
-    engine.setClicks(clicks);
-    this.engineActive = true;
-    this.session.pause();
-    this.setState("loading");
-    try {
-      const start = await engine.play(position, this.speed, this.countIn);
-      if (token !== this.token) throw new Error("Stopped while starting.");
-      this.onTakeOver = onOver;
-      this.followEngine();
-      return { ...start, mode: clicks ? "both" : "track", speed: this.speed, bpm: 0, feel: this.feel };
-    } catch (error) {
-      if (token === this.token) {
-        this.engineActive = false;
-        this.setState("paused");
-      }
-      throw error;
-    }
+    const { clickBpm: bpm } = this;
+    const at = await this.clickTrack.start(bpm);
+    if (token !== this.token) throw new Error("Stopped while starting.");
+    this.onTakeOver = onOver;
+    this.setState("playing");
+    return { at, bpm };
   }
 
-  /** When each click falls, in seconds after the start of a take. */
-  clicksDuring(take: Pick<Take, "mode" | "position" | "speed" | "bpm" | "feel">, seconds: number): number[] {
-    if (take.mode === "click") return Array.from({ length: Math.ceil((seconds * take.bpm) / 60) }, (_, i) => (i * 60) / take.bpm);
-    return this.engine?.clicksAfter(take.position, take.speed, take.feel, seconds) ?? [];
-  }
-
-  /** Plays a take, alone or with what it was recorded against. Call directly from the tap. */
-  async playTake(take: Take, options: { backing: boolean; gain: number; offsetSeconds: number; decode: (context: AudioContext) => Promise<AudioBuffer>; onOver: () => void }): Promise<void> {
+  /** Plays a take, with the click added if the microphone did not hear it. Call directly from the tap. */
+  async playTake(take: Take, options: { addClick: boolean; gain: number; offsetSeconds: number; decode: (context: AudioContext) => Promise<AudioBuffer>; onOver: () => void }): Promise<void> {
     this.pause();
     const token = ++this.token;
-    const engine = options.backing && take.mode !== "click" ? this.engine : null;
-    const context = engine ? engine.unlock() : this.clickTrack.open();
+    const context = this.clickTrack.open();
     if (!context) throw new Error("This browser has no Web Audio.");
-    const [buffer] = await Promise.all([options.decode(context), engine ? this.loadForTake(take.mode) : null]);
+    const buffer = await options.decode(context);
     if (token !== this.token || this.disposed) return;
-    let at = context.currentTime + 0.1;
-    if (engine) {
-      engine.setFeel(take.feel);
-      engine.setClicks(take.mode === "both");
-      at = (await engine.play(take.position, take.speed)).at;
-    } else if (options.backing) {
+    let at: number;
+    if (options.addClick) {
       at = await this.clickTrack.start(take.bpm);
-    } else if (context.state !== "running") {
-      await context.resume();
+    } else {
+      if (context.state !== "running") await context.resume();
       at = context.currentTime + 0.1;
     }
-    if (token !== this.token) {
-      engine?.pause();
-      return;
-    }
-    this.playback = { context, source: null, buffer, gain: options.gain, at, take, backing: options.backing, onOver: options.onOver };
+    if (token !== this.token) return;
+    this.playback = { context, source: null, buffer, gain: options.gain, at, take, addClick: options.addClick, onOver: options.onOver };
     this.placeTakeSource(options.offsetSeconds);
   }
 
@@ -315,12 +265,7 @@ export class PracticePlayer {
       playback.source.onended = null;
       playback.source.stop();
     }
-    if (playback.backing && playback.take.mode === "click") this.clickTrack.stop();
-    else if (playback.backing && this.engine) {
-      this.engine.pause();
-      this.engine.setClicks(this.metronome !== "off");
-      this.engine.setFeel(this.feel);
-    }
+    if (playback.addClick) this.clickTrack.stop();
     playback.onOver();
   }
 
@@ -360,8 +305,6 @@ export class PracticePlayer {
     this.state = state;
     this.options.onState(state, message);
     if (state === "playing" || state === "loading") return;
-    this.clickTrack.copyTo(null);
-    this.engine?.copyTo(null);
     const { onTakeOver } = this;
     this.onTakeOver = null;
     onTakeOver?.();
