@@ -16,6 +16,7 @@ type NavItem = {
 
 const PRIMARY_NAV: NavItem[] = [
   { href: routes.member.dashboard, label: "Dashboard" },
+  { href: routes.member.practice, label: "My practice", prefixMatch: routes.member.practice },
   { href: `${routes.member.dashboard}?filter=all`, label: "All Drops", filter: "all" },
   { href: `${routes.member.dashboard}?filter=bassless`, label: "Bass-less", filter: "bassless" },
   { href: `${routes.member.dashboard}?filter=grooves`, label: "Grooves", filter: "grooves" },

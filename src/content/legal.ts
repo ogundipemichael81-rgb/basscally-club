@@ -10,7 +10,7 @@ export const LEGAL_ADDRESS_LINE =
   "Registered in England & Wales, Company No. 16656420. Registered office address available on request.";
 /** When the Terms and Refund Policy were changed to describe free membership. */
 const FREE_TERMS_UPDATED = "27 December 2026";
-const PRIVACY_LAST_UPDATED = "26 December 2026";
+const PRIVACY_LAST_UPDATED = "27 December 2026";
 export const LEGAL_EFFECTIVE_DATE = "17 May 2026";
 
 export type LegalBlock =
@@ -113,10 +113,15 @@ export const privacyPolicy: LegalDocument = {
           type: "list",
           items: [
             "Which drops you open, play, or download",
-            "Practice activity when you are signed in: the drop, when and how long you played, the speeds you used, whether the metronome was on, whether you reached the end, and your type of device and browser",
+            "Practice activity when you are signed in: the drop, when and how long you played, the speeds you used, whether the metronome was on, whether you reached the end, your type of device and browser, how you said it felt, any note you add, and how many times you recorded yourself (never the recordings)",
             "Login times and basic session information",
             "Technical logs (IP address, browser type, device information) used for security and troubleshooting",
           ],
+        },
+        { type: "subheading", text: "Recording yourself" },
+        {
+          type: "paragraph",
+          text: "If you record yourself in the practice player, **the recording stays on your device**. We never receive it, upload it or listen to it. It is saved in your browser, which keeps your last 5 takes of each drop until you delete them or clear your browser data. Your browser asks for permission before the microphone is used, and it is only on while you are recording or calibrating.",
         },
         { type: "subheading", text: "Communications" },
         {
@@ -247,7 +252,7 @@ export const privacyPolicy: LegalDocument = {
       blocks: [
         {
           type: "paragraph",
-          text: "We use essential cookies and similar technologies needed for the site to work (for example session and security).",
+          text: "We use essential cookies and similar technologies needed for the site to work (for example session and security, and your time zone so practice days start and end at your own midnight).",
         },
         {
           type: "paragraph",

@@ -24,10 +24,8 @@ export class ClickTrack {
     this.options = options;
   }
 
-  /** Call directly from the tap. */
-  async start(bpm: number): Promise<void> {
-    const token = ++this.token;
-    this.bpm = bpm;
+  /** Makes the audio clock. Call directly from the tap. */
+  open(): AudioContext {
     if (!this.context) {
       const context = createPlaybackContext();
       if (!context) throw new Error("This browser cannot play the metronome.");
@@ -39,15 +37,25 @@ export class ClickTrack {
         if (this.timer !== undefined && context.state !== "running" && context.state !== "closed") this.options.onInterrupted();
       };
     }
-    const { context } = this;
+    if (this.context.state !== "running") this.context.resume().catch(() => undefined);
+    return this.context;
+  }
+
+  /** Call directly from the tap. Returns when the first click sounds, on the audio clock. */
+  async start(bpm: number): Promise<number> {
+    const token = ++this.token;
+    this.bpm = bpm;
+    const context = this.open();
     await resumeContext(context);
-    if (token !== this.token) return; // stopped or restarted meanwhile
+    if (token !== this.token) return 0; // stopped or restarted meanwhile
     clearInterval(this.timer);
     this.clicks = cancelClicks(this.clicks, 0);
-    this.nextClick = context.currentTime + 0.1;
+    const first = context.currentTime + 0.1;
+    this.nextClick = first;
     this.timer = setInterval(() => this.pump(), PUMP_MS);
     this.pump();
     this.screen.hold();
+    return first;
   }
 
   setBpm(bpm: number) {

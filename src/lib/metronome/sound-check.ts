@@ -1,3 +1,5 @@
+import { closeMic, openMic, savedInput } from "../recording/mic";
+import { TakeCapture } from "../recording/take-capture";
 import { PracticeEngine } from "./practice-engine";
 import { BEAT, centsFrom, makeWav, measureClicks, tick, tone, TONE_HZ } from "./sound-check-measure";
 
@@ -27,7 +29,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 type Recording = { track: Float32Array; clicks: Float32Array; sampleRate: number };
 
 /** Must first be called from a tap. Records each speed in turn, switching while it plays. */
-function startRecording(sample: (time: number) => number, beats: number[], secondsPerSpeed: number, onSpeed: () => void) {
+function startRecording(sample: (time: number) => number, beats: number[], secondsPerSpeed: number, onSpeed: () => void, withTake = false) {
   const blocks: [Float32Array, Float32Array][] = [];
   let context: AudioContext | undefined;
   let interrupted = false;
@@ -49,8 +51,15 @@ function startRecording(sample: (time: number) => number, beats: number[], secon
   });
   engine.unlock();
   return async (): Promise<Recording[]> => {
+    let stream: MediaStream | null = null;
+    let take: TakeCapture | null = null;
     try {
       if (!context) throw new Error("This browser has no Web Audio.");
+      if (withTake) {
+        stream = await openMic(savedInput());
+        take = new TakeCapture(context, stream);
+        await take.start();
+      }
       const { sampleRate } = context;
       // Enough track for every speed in one pass.
       const length = SPEEDS.reduce((sum, speed) => sum + speed * (secondsPerSpeed + 1), 2);
@@ -76,13 +85,15 @@ function startRecording(sample: (time: number) => number, beats: number[], secon
         return { track: join(0), clicks: join(1), sampleRate };
       });
     } finally {
+      take?.cancel();
+      closeMic(stream);
       engine.dispose();
     }
   };
 }
 
-/** Call directly from the tap. */
-export async function runSoundCheck(onProgress: (percent: number) => void): Promise<SoundCheckRow[]> {
+/** Call directly from the tap. `withTake` records from the microphone meanwhile, to see that it disturbs nothing. */
+export async function runSoundCheck(onProgress: (percent: number) => void, withTake = false): Promise<SoundCheckRow[]> {
   let step = 0;
   const onSpeed = () => {
     onProgress(Math.round((step / (SPEEDS.length * 2)) * 100));
@@ -90,8 +101,8 @@ export async function runSoundCheck(onProgress: (percent: number) => void): Prom
   };
   const beats = Array.from({ length: 200 }, (_, i) => (i + 1) * BEAT);
   // Both are created inside the tap, or the browser keeps the second one silent.
-  const recordTicks = startRecording(tick, beats, 3.5, onSpeed);
-  const recordTone = startRecording(tone, [], 1.2, onSpeed);
+  const recordTicks = startRecording(tick, beats, 3.5, onSpeed, withTake);
+  const recordTone = startRecording(tone, [], 1.2, onSpeed, withTake);
   const ticks = await recordTicks();
   const tones = await recordTone();
   return SPEEDS.map((speed, i) => {

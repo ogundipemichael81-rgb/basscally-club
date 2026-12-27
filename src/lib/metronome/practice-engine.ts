@@ -8,6 +8,10 @@ import { clockTimeOf, positionAt, type Timeline } from "./timeline";
 const FADE_SECONDS = 0.008;
 const STRETCH_MODULE_URL = "/audio-engine/signalsmith-stretch-1.3.2.js";
 
+/** "always" counts in even when the clicks are off, for recording. */
+export type CountIn = boolean | "always";
+/** The first beat after a start: when it sounds, and where it is in the track. */
+export type EngineStart = { at: number; position: number };
 type Voice = "direct" | "stretch";
 type Options = {
   beats: readonly number[];
@@ -70,10 +74,10 @@ export class PracticeEngine {
   }
 
   /** Call directly from the tap, before any await, so the browser allows sound. */
-  unlock() {
+  unlock(): AudioContext | null {
     if (!this.context) {
       const context = createPlaybackContext();
-      if (!context) return;
+      if (!context) return null;
       this.context = context;
       this.trackBus = context.createGain();
       this.clickBus = context.createGain();
@@ -85,6 +89,7 @@ export class PracticeEngine {
       };
     }
     if (this.context.state !== "running") this.context.resume().catch(() => undefined);
+    return this.context;
   }
 
   /** Simultaneous callers share one load; a failed load can be tried again. */
@@ -119,24 +124,27 @@ export class PracticeEngine {
   }
 
   /** `countIn` plays four clicks first, leading into the track's beat. */
-  async play(position: number, rate: number, countIn = false): Promise<void> {
+  async play(position: number, rate: number, countIn: CountIn = false): Promise<EngineStart> {
     const context = this.context;
     if (!context || !this.ready) throw new Error("The metronome is not ready.");
     await resumeContext(context);
-    this.begin(this.clamp(position), rate, countIn);
+    return this.begin(this.clamp(position), rate, countIn);
   }
 
-  private begin(position: number, rate: number, countIn: boolean) {
+  private begin(position: number, rate: number, countIn: CountIn): EngineStart {
     this.stop();
     const now = this.context!.currentTime;
-    const plan = countIn && this.clicksOn
-      ? planCountIn(this.beats, firstBeatIndexAtOrAfter(this.beats, position), position, rate, this.lead)
+    const firstBeat = firstBeatIndexAtOrAfter(this.beats, position);
+    const plan = countIn === "always" || (countIn && this.clicksOn)
+      ? planCountIn(this.beats, firstBeat, position, rate, this.lead)
       : null;
     this.moveTo({ startsAt: now + (plan?.startsIn ?? this.lead), position, rate });
     for (const seconds of plan?.clicksIn ?? []) this.clicks.push(scheduleClick(this.context!, this.clickBus!, now + seconds));
     this.countingIn = plan !== null;
     this.timer = setInterval(() => this.pump(), PUMP_MS);
     this.screen.hold();
+    const from = plan ? this.beats[firstBeat] : position;
+    return { at: clockTimeOf(this.line!, from), position: from };
   }
 
   /** A change during the count-in starts the count again, so it always leads into the beat. */

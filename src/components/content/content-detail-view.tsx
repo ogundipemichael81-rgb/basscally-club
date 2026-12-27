@@ -9,15 +9,18 @@ import {
   formatDropDate,
 } from "@/lib/dashboard/format";
 import type { ContentDetail, PracticeTrack } from "@/lib/content/queries";
+import type { PracticeMode } from "@/lib/metronome/practice-player";
 import { routes } from "@/lib/routes";
 
 type Props = {
   content: ContentDetail;
   practiceSequence: PracticeTrack[];
   accessMode?: "preview" | "member";
+  memberId?: string;
+  startAt?: { speed: number; mode: PracticeMode };
 };
 
-export function ContentDetailView({ content, practiceSequence, accessMode = "member" }: Props) {
+export function ContentDetailView({ content, practiceSequence, accessMode = "member", memberId, startAt }: Props) {
   return (
     <div className="mx-auto max-w-4xl space-y-8">
       <DashboardScrollReveal>
@@ -119,6 +122,8 @@ export function ContentDetailView({ content, practiceSequence, accessMode = "mem
           title={content.title}
           practiceSequence={practiceSequence}
           sample={accessMode !== "member"}
+          memberId={memberId}
+          startAt={startAt}
         />
       </DashboardScrollReveal>
     </div>

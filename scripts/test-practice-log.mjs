@@ -102,4 +102,24 @@ test("members only, own rows only, and nothing in the audio code", () => {
   assert.doesNotMatch(read("src/components/content/content-audio-player.tsx"), /practice_speed_\$/);
   assert.match(read("supabase/migrations/20261226120000_practice_sessions.sql"), /ENABLE ROW LEVEL SECURITY/);
 });
+test("the check-in comes after 2 minutes, across repeats, and not again until there is more practice", () => {
+  const t = setup(); t.log.setPlaying(true); t.wait(70); t.log.ended(); assert.equal(t.log.checkIn(), null);
+  t.log.setPlaying(true); t.wait(60); t.log.ended(); t.jump(30); const asked = t.log.checkIn();
+  assert.deepEqual([asked.id, asked.activeSeconds, asked.endedSecondsAgo], ["id-2", 60, 30]);
+  t.log.checkedIn(); assert.equal(t.log.checkIn(), null);
+  t.log.setPlaying(true); t.wait(60); t.log.setPlaying(false); assert.equal(t.log.checkIn(), null);
+  t.log.setPlaying(true); t.wait(60); t.log.setPlaying(false); assert.equal(t.log.checkIn().id, "id-3");
+});
+test("takes are counted, answers are checked, and later totals never clear an answer", () => {
+  const t = setup(); t.log.setPlaying(true); t.log.takeStarted(); t.wait(10); t.log.takeStarted(); t.log.close(); assert.equal(t.last().takes, 2);
+  const report = { ...t.last(), id: "6f098a40-5cb8-4df7-8342-40d6ec36a156" }; const parse = (more) => practiceTotals(practiceReportSchema.parse({ ...report, ...more }), 1_000_000).totals;
+  const plain = parse({}); assert.deepEqual([plain.recorded, plain.takes, "feel" in plain, "note" in plain], [true, 2, false, false]);
+  const answered = parse({ feel: 1, note: " tired " }); assert.deepEqual([answered.feel, answered.note], [1, "tired"]);
+  const { takes, ...older } = report; assert.equal(takes, 2); assert.equal(practiceReportSchema.parse(older).takes, 0);
+  for (const bad of [{ feel: 4 }, { feel: 0 }, { note: "x".repeat(281) }, { takes: -1 }]) assert.equal(practiceReportSchema.safeParse({ ...report, ...bad }).success, false);
+});
+test("nothing that handles a recording can reach the network", () => {
+  const files = [...fs.readdirSync("src/lib/recording").map((name) => `src/lib/recording/${name}`), "src/components/content/take-panel.tsx"];
+  for (const file of files) assert.doesNotMatch(fs.readFileSync(file, "utf8"), /fetch\(|sendBeacon|XMLHttpRequest|WebSocket|RTCPeer|supabase/i, file);
+});
 console.log(`PRACTICE_LOG_PASS (${passed})`);

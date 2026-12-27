@@ -7,8 +7,8 @@ import { getMemberSession } from "@/lib/subscriptions/member-session";
 
 export const runtime = "nodejs";
 
-/** New sessions, not updates: enough for someone trying many drops in a row. */
-const MAX_SESSIONS_PER_HOUR = 60;
+/** New sessions, not updates. A 14-second track played on repeat for an hour makes about 250. */
+const MAX_SESSIONS_PER_HOUR = 300;
 const ALREADY_STORED = "23505";
 
 type Props = { params: Promise<{ id: string }> };
@@ -27,17 +27,20 @@ export async function POST(request: Request, { params }: Props) {
   const { startedAt, totals } = practiceTotals(report.data, now);
   const userAgent = request.headers.get("user-agent");
   try {
-    const sessions = createAdminClient().from("practice_sessions");
     // Only the member's own row, and never back to earlier totals that arrive late.
-    const updated = await sessions
-      .update(totals)
-      .eq("id", report.data.id)
-      .eq("user_id", session.userId)
-      .eq("content_id", contentId.data)
-      .lte("active_seconds", totals.active_seconds)
-      .select("id");
-    if (updated.error) throw new Error(updated.error.message);
-    if (updated.data.length > 0) return new NextResponse(null, { status: 204 });
+    const update = async () => {
+      const updated = await createAdminClient()
+        .from("practice_sessions")
+        .update(totals)
+        .eq("id", report.data.id)
+        .eq("user_id", session.userId)
+        .eq("content_id", contentId.data)
+        .lte("active_seconds", totals.active_seconds)
+        .select("id");
+      if (updated.error) throw new Error(updated.error.message);
+      return updated.data.length > 0;
+    };
+    if (await update()) return new NextResponse(null, { status: 204 });
 
     const { count } = await createAdminClient()
       .from("practice_sessions")
@@ -56,8 +59,12 @@ export async function POST(request: Request, { params }: Props) {
       browser: describeBrowser(userAgent),
     });
     if (error && error.code !== ALREADY_STORED) throw new Error(error.message);
+    // Another report for the same session got there first.
+    if (error) await update();
   } catch (error) {
     console.error("[practice] session not stored", error instanceof Error ? error.message : "unknown");
+    // Only someone waiting to see their answer saved needs to know.
+    if (report.data.feel) return NextResponse.json({ error: "Not saved." }, { status: 503 });
   }
   return new NextResponse(null, { status: 204 });
 }

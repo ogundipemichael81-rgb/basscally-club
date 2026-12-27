@@ -21,7 +21,12 @@ export type PracticeSnapshot = {
   countInUsed: boolean;
   seeks: number;
   completed: boolean;
+  /** Recordings started. The recordings themselves never leave the device. */
+  takes: number;
 };
+
+/** How a session felt: 1 tough, 2 getting there, 3 nailed it. */
+export type PracticeFeel = 1 | 2 | 3;
 
 type Options = {
   /** May be called again for the same id, with later totals. */
@@ -47,8 +52,11 @@ type Session = {
   countInUsed: boolean;
   seeks: number;
   completed: boolean;
+  takes: number;
 };
 
+/** Practice of at least this long is worth asking about. */
+export const CHECK_IN_MS = 2 * 60 * 1000;
 export const PAUSE_ENDS_SESSION_MS = 10 * 60 * 1000;
 export const TICK_MS = 5_000;
 /** A longer gap between ticks means the device was asleep, not that someone was playing. */
@@ -75,6 +83,9 @@ export class PracticeLog {
   private lastSent = "";
   private lastSentAt = 0;
   private countInPending = false;
+  /** Practice since the last check-in. Short tracks end a session each time, so this runs across them. */
+  private sinceCheckInMs = 0;
+  private last: { snapshot: PracticeSnapshot; at: number } | null = null;
 
   constructor(options: Options) {
     this.options = options;
@@ -130,6 +141,27 @@ export class PracticeLog {
     this.countInPending = true;
   }
 
+  takeStarted() {
+    if (this.session) this.session.takes += 1;
+  }
+
+  /** The session to ask about, once there has been enough practice; otherwise null. */
+  checkIn(): PracticeSnapshot | null {
+    this.count();
+    if (this.sinceCheckInMs < CHECK_IN_MS) return null;
+    if (this.session) return this.snapshot(this.session);
+    if (!this.last) return null;
+    const { snapshot, at } = this.last;
+    const later = Math.round((this.now() - at) / 1000);
+    return { ...snapshot, startedSecondsAgo: snapshot.startedSecondsAgo + later, endedSecondsAgo: snapshot.endedSecondsAgo + later };
+  }
+
+  /** Answered or skipped: do not ask again until there has been more practice. */
+  checkedIn() {
+    this.count();
+    this.sinceCheckInMs = 0;
+  }
+
   /** The track reached its end. */
   ended() {
     this.count();
@@ -143,6 +175,7 @@ export class PracticeLog {
     const session = this.session;
     if (!session || session.activeMs < 1000) return;
     const snapshot = this.snapshot(session);
+    this.last = { snapshot, at: this.now() };
     // The two "seconds ago" values move on their own, so they do not count as news.
     const key = JSON.stringify({ ...snapshot, startedSecondsAgo: 0, endedSecondsAgo: 0 });
     if (key === this.lastSent) return;
@@ -169,7 +202,7 @@ export class PracticeLog {
     const at = this.now();
     this.lastTempo = null;
     this.lastSeekAt = -Infinity;
-    return { id, startedAt: at, lastPlayedAt: at, activeMs: 0, metronomeMs: 0, startSpeed: null, endSpeed: null, speedMs: new Map(), modes: new Set(), tempoChanges: 0, countInUsed: false, seeks: 0, completed: false };
+    return { id, startedAt: at, lastPlayedAt: at, activeMs: 0, metronomeMs: 0, startSpeed: null, endSpeed: null, speedMs: new Map(), modes: new Set(), tempoChanges: 0, countInUsed: false, seeks: 0, completed: false, takes: 0 };
   }
 
   /** Credits the time since the last call to whatever was playing during it. */
@@ -182,6 +215,7 @@ export class PracticeLog {
     const session = this.session;
     if (!session) return;
     session.activeMs += ms;
+    this.sinceCheckInMs += ms;
     session.lastPlayedAt = at;
     if (this.clickOnly || this.metronomeOn) session.metronomeMs += ms;
     session.modes.add(this.clickOnly ? "click" : this.metronomeOn ? "both" : "track");
@@ -210,6 +244,7 @@ export class PracticeLog {
       countInUsed: session.countInUsed,
       seeks: session.seeks,
       completed: session.completed,
+      takes: session.takes,
     };
   }
 }

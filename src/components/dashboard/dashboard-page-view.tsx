@@ -6,9 +6,11 @@ import { DashboardLatestHero } from "@/components/dashboard/dashboard-latest-her
 import { DashboardScrollReveal } from "@/components/dashboard/dashboard-scroll-reveal";
 import { DashboardUpcomingRail } from "@/components/dashboard/dashboard-upcoming-rail";
 import { WhatsAppCommunityCard } from "@/components/community/whatsapp-community-card";
+import { PractiseNextCard } from "@/components/practice/practise-next-card";
 import { Badge } from "@/components/ui/badge";
 import { dashboardFilterHref, filterDashboardItems, getDashboardLibraryContext, type DashboardFilter } from "@/lib/dashboard/filters";
 import type { DashboardData } from "@/lib/dashboard/types";
+import type { PractiseNext } from "@/lib/practice/practise-next";
 import type { MemberSession } from "@/lib/subscriptions/member-session";
 import Link from "next/link";
 
@@ -18,12 +20,13 @@ type Props = {
   filter: DashboardFilter;
   isOverview: boolean;
   showWelcome?: boolean;
+  next?: PractiseNext | null;
 };
 const CATEGORY_CARDS: { filter: DashboardFilter; title: string }[] = [
   { filter: "bassless", title: "Bass-less" }, { filter: "grooves", title: "Grooves" }, { filter: "fills", title: "Fills" }, { filter: "challenges", title: "Challenges" },
 ];
 
-export function DashboardPageView({ session, data, filter, isOverview, showWelcome = false }: Props) {
+export function DashboardPageView({ session, data, filter, isOverview, showWelcome = false, next = null }: Props) {
   const isEmpty = data.published.length === 0;
   const nextDropIso = data.upcoming[0]?.scheduledFor ?? null;
   const filteredItems = filterDashboardItems(data.published, filter, data.downloadedIds);
@@ -53,6 +56,8 @@ export function DashboardPageView({ session, data, filter, isOverview, showWelco
     </DashboardScrollReveal>
 
     {showWelcome ? <WhatsAppCommunityCard placement="first_login" variant="welcome" /> : null}
+
+    {isOverview && next ? <PractiseNextCard next={next} /> : null}
 
     <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_280px]"><div className="space-y-8">
       {latestDrop ? <DashboardLatestHero item={latestDrop} /> : null}

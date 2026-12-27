@@ -18,6 +18,10 @@ export const practiceReportSchema = z.object({
   countInUsed: z.boolean(),
   seeks: count,
   completed: z.boolean(),
+  // Pages opened before this was added do not send it.
+  takes: count.default(0),
+  feel: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+  note: z.string().trim().max(280).optional(),
 });
 
 export type DeviceClass = "phone" | "tablet" | "desktop";
@@ -47,6 +51,10 @@ export function practiceTotals(report: z.infer<typeof practiceReportSchema>, now
       count_in_used: report.countInUsed,
       seeks: report.seeks,
       completed: report.completed,
+      recorded: report.takes > 0,
+      takes: report.takes,
+      // Left out unless given, so later totals do not clear an answer.
+      ...(report.feel ? { feel: report.feel, note: report.note || null } : {}),
     },
   };
 }

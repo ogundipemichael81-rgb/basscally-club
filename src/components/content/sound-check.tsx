@@ -10,6 +10,7 @@ type Result = { rows: SoundCheckRow[]; device: string };
 const show = (value: number, unit: string) => (Number.isFinite(value) ? `${value.toFixed(1)} ${unit}` : "not heard");
 
 export function SoundCheck() {
+  const [withTake, setWithTake] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<string | undefined>();
@@ -19,7 +20,7 @@ export function SoundCheck() {
     setError(undefined);
     setProgress(0);
     try {
-      const rows = await runSoundCheck(setProgress);
+      const rows = await runSoundCheck(setProgress, withTake);
       setResult({ rows, device: describeBrowser(navigator.userAgent) });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The check could not run.");
@@ -36,7 +37,8 @@ export function SoundCheck() {
       <p className="mt-3 text-[var(--color-text-muted)]">
         This tests the metronome on your device. Press Start and keep this page open for about 30 seconds. You will hear ticks, then a steady tone. When it finishes, send us a screenshot of the result.
       </p>
-      <Button type="button" className="mt-6" onClick={() => void start()} disabled={progress !== null}>
+      <label className="mt-4 flex min-h-11 cursor-pointer items-center gap-2 text-sm"><input type="checkbox" checked={withTake} disabled={progress !== null} onChange={(event) => setWithTake(event.target.checked)} className="h-5 w-5 accent-[var(--color-brand)]" />Also record from the microphone during the check. Nothing is kept.</label>
+      <Button type="button" className="mt-4" onClick={() => void start()} disabled={progress !== null}>
         {progress === null ? "Start" : `Checking ${progress}%`}
       </Button>
       {error ? <p className="mt-6 text-[var(--color-warning)]" role="alert">{error}</p> : null}

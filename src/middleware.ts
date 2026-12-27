@@ -10,6 +10,7 @@ const MOCK_ADMIN_ID = "mock-admin-michael";
 function isMemberPath(pathname: string) {
   return (
     pathname.startsWith("/dashboard") ||
+    pathname === "/practice" ||
     pathname.startsWith("/account") ||
     pathname.startsWith("/c/")
   );
@@ -189,6 +190,7 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     "/dashboard/:path*",
+    "/practice",
     "/account/:path*",
     "/c/:path*",
     "/admin/:path*",

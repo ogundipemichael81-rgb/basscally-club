@@ -35,7 +35,10 @@ export const routes = {
   },
   member: {
     dashboard: "/dashboard",
+    practice: "/practice",
     content: (id: string) => `/c/${id}` as const,
+    /** Opens the player already at this speed and mode. */
+    contentAt: (id: string, speed: number, mode: "track" | "both" | "click") => `/c/${id}?speed=${speed}&mode=${mode}` as const,
     account: "/account",
     accountBilling: "/account/billing",
     accountBillingPortal: "/account/billing/portal",

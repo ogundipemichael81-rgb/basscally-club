@@ -25,6 +25,12 @@ const ITEMS = [
       filter === "challenges",
   },
   {
+    id: "mobile-practice",
+    href: routes.member.practice,
+    label: "Practice",
+    match: (pathname: string) => pathname === routes.member.practice,
+  },
+  {
     id: "mobile-files",
     href: `${routes.member.dashboard}?filter=downloaded#library`,
     label: "Files",
@@ -58,6 +64,14 @@ function NavIcon({ id }: { id: string }) {
       </svg>
     );
   }
+  if (id === "mobile-practice") {
+    return (
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+        <path d="M3 20h18" />
+        <path d="m4 15 5-5 4 3 7-8" />
+      </svg>
+    );
+  }
   if (id === "mobile-files") {
     return (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
@@ -85,7 +99,7 @@ export function MemberMobileNav() {
       className="member-mobile-nav mobile-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--color-border)] bg-[rgba(10,10,11,0.96)] px-2 py-2 backdrop-blur-sm lg:hidden"
       aria-label="Mobile bottom nav"
     >
-      <ul className="grid grid-cols-4 gap-1">
+      <ul className="grid grid-cols-5 gap-1">
         {ITEMS.map((item) => {
           const active = item.match(pathname, filter);
           return (
