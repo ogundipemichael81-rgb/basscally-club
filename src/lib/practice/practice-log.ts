@@ -47,7 +47,8 @@ type Session = {
   endSpeed: number | null;
   /** How long the track was played at each speed. */
   speedMs: Map<number, number>;
-  modes: Set<PracticeModeUsed>;
+  /** How long each mode was played. */
+  modeMs: Map<PracticeModeUsed, number>;
   tempoChanges: number;
   countInUsed: boolean;
   seeks: number;
@@ -61,7 +62,7 @@ export const PAUSE_ENDS_SESSION_MS = 10 * 60 * 1000;
 export const TICK_MS = 5_000;
 /** A longer gap between ticks means the device was asleep, not that someone was playing. */
 const MAX_GAP_MS = 2 * 60 * 1000;
-/** Speeds passed through on the way, such as while dragging, do not count as practised. */
+/** Speeds and modes passed through on the way, such as while the click loads, do not count as practised. */
 const HELD_MS = 5_000;
 /** One drag or one run of taps arrives as many changes; closer together than this is one. */
 const SAME_GESTURE_MS = 1_000;
@@ -202,7 +203,7 @@ export class PracticeLog {
     const at = this.now();
     this.lastTempo = null;
     this.lastSeekAt = -Infinity;
-    return { id, startedAt: at, lastPlayedAt: at, activeMs: 0, metronomeMs: 0, startSpeed: null, endSpeed: null, speedMs: new Map(), modes: new Set(), tempoChanges: 0, countInUsed: false, seeks: 0, completed: false, takes: 0 };
+    return { id, startedAt: at, lastPlayedAt: at, activeMs: 0, metronomeMs: 0, startSpeed: null, endSpeed: null, speedMs: new Map(), modeMs: new Map(), tempoChanges: 0, countInUsed: false, seeks: 0, completed: false, takes: 0 };
   }
 
   /** Credits the time since the last call to whatever was playing during it. */
@@ -218,7 +219,8 @@ export class PracticeLog {
     this.sinceCheckInMs += ms;
     session.lastPlayedAt = at;
     if (this.clickOnly || this.metronomeOn) session.metronomeMs += ms;
-    session.modes.add(this.clickOnly ? "click" : this.metronomeOn ? "both" : "track");
+    const mode = this.clickOnly ? "click" : this.metronomeOn ? "both" : "track";
+    session.modeMs.set(mode, (session.modeMs.get(mode) ?? 0) + ms);
     if (this.clickOnly) return;
     session.startSpeed ??= this.speed;
     session.endSpeed = this.speed;
@@ -227,9 +229,7 @@ export class PracticeLog {
 
   private snapshot(session: Session): PracticeSnapshot {
     const at = this.now();
-    const speeds = [...session.speedMs];
-    const held = speeds.filter(([, ms]) => ms >= HELD_MS).map(([speed]) => speed);
-    const longest = [...speeds].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    const speeds = practised(session.speedMs);
     return {
       id: session.id,
       startedSecondsAgo: Math.round((at - session.startedAt) / 1000),
@@ -237,16 +237,23 @@ export class PracticeLog {
       activeSeconds: Math.round(session.activeMs / 1000),
       startSpeed: session.startSpeed,
       endSpeed: session.endSpeed,
-      maxSpeed: held.length ? Math.max(...held) : longest,
+      maxSpeed: speeds.length ? Math.max(...speeds) : null,
       tempoChanges: session.tempoChanges,
       metronomeSeconds: Math.round(session.metronomeMs / 1000),
-      modesUsed: [...session.modes],
+      modesUsed: practised(session.modeMs),
       countInUsed: session.countInUsed,
       seeks: session.seeks,
       completed: session.completed,
       takes: session.takes,
     };
   }
+}
+
+/** What was played for a while, or if nothing was, what was played longest. */
+function practised<T>(times: Map<T, number>): T[] {
+  const all = [...times];
+  const held = all.filter(([, ms]) => ms >= HELD_MS);
+  return (held.length ? held : all.sort((a, b) => b[1] - a[1]).slice(0, 1)).map(([value]) => value);
 }
 
 /** Runs only the last of a burst of calls, such as the many changes of one slider drag. */

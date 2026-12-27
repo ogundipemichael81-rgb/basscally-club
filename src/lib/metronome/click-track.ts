@@ -1,4 +1,4 @@
-import { cancelClicks, createPlaybackContext, HORIZON_SECONDS, PUMP_MS, resumeContext, scheduleClick, ScreenHold, type Click } from "./click-sound";
+import { cancelClicks, createPlaybackContext, HORIZON_SECONDS, PUMP_MS, resumeContext, scheduleClick, ScreenHold, setBusSilent, type Click } from "./click-sound";
 import { nextClickAfterChange } from "./tempo";
 
 type Options = {
@@ -68,6 +68,11 @@ export class ClickTrack {
     this.clicks = cancelClicks(this.clicks, now);
     this.nextClick = nextClickAfterChange(now, unheard, old, bpm);
     this.pump();
+  }
+
+  /** The beat carries on, without a sound. */
+  setSilent(silent: boolean) {
+    if (this.output) setBusSilent(this.output, silent);
   }
 
   stop() {

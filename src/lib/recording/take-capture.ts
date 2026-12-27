@@ -1,3 +1,4 @@
+import { ClickEar } from "./click-ear";
 import { MARKER_SECONDS, markerSamples } from "./take-align";
 
 const TYPES = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus"];
@@ -12,6 +13,9 @@ export class TakeCapture {
   markerAt = 0;
   private readonly context: AudioContext;
   private readonly source: MediaStreamAudioSourceNode;
+  private readonly tap: AnalyserNode;
+  private readonly ear: ClickEar;
+  private readonly heard: Float32Array<ArrayBuffer>;
   private readonly gate: GainNode;
   private readonly output: MediaStreamAudioDestinationNode;
   private readonly recorder: MediaRecorder;
@@ -20,11 +24,15 @@ export class TakeCapture {
   constructor(context: AudioContext, stream: MediaStream) {
     this.context = context;
     this.source = context.createMediaStreamSource(stream);
+    this.tap = context.createAnalyser();
+    this.tap.fftSize = 32_768;
+    this.heard = new Float32Array(this.tap.fftSize);
+    this.ear = new ClickEar(context.sampleRate);
     this.gate = context.createGain();
     this.gate.gain.value = 0;
     this.output = context.createMediaStreamDestination();
     this.output.channelCount = 1;
-    this.source.connect(this.gate).connect(this.output);
+    this.source.connect(this.tap).connect(this.gate).connect(this.output);
     const mimeType = TYPES.find((type) => MediaRecorder.isTypeSupported(type));
     this.recorder = new MediaRecorder(this.output.stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 128_000 });
     this.recorder.ondataavailable = (event) => { if (event.data.size > 0) this.chunks.push(event.data); };
@@ -53,6 +61,13 @@ export class TakeCapture {
     await new Promise((resolve) => setTimeout(resolve, (openAt - context.currentTime) * 1000 + 10));
   }
 
+  /** Whether the input is picking up these count-in clicks. Ask every tenth of a second or so. */
+  hearsClicks(clicksAt: readonly number[]): boolean {
+    this.tap.getFloatTimeDomainData(this.heard);
+    this.ear.hear(this.heard, this.context.currentTime);
+    return this.ear.hearsClicks(clicksAt);
+  }
+
   async stop(): Promise<{ audio: ArrayBuffer; type: string }> {
     const { recorder } = this;
     if (recorder.state !== "inactive") {
@@ -72,6 +87,7 @@ export class TakeCapture {
 
   private disconnect() {
     this.source.disconnect();
+    this.tap.disconnect();
     this.gate.disconnect();
   }
 }

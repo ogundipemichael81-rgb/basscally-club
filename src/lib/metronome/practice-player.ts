@@ -8,7 +8,11 @@ export type MetronomeState = "off" | "loading" | "on";
 export type PracticeMode = "track" | "both" | "click";
 
 /** When a take's first beat sounds, and everything needed to play along with it again. */
-export type TakeStart = Pick<Take, "mode" | "position" | "speed" | "bpm" | "feel"> & { at: number };
+export type TakeStart = Pick<Take, "mode" | "position" | "speed" | "bpm" | "feel"> & {
+  at: number;
+  /** When the count-in clicks before it sound. */
+  countAt: number[];
+};
 const COUNT_IN_CLICKS = 4;
 
 type SessionEvents = {
@@ -77,6 +81,7 @@ export class PracticePlayer {
   private token = 0;
   /** Set while a take is being recorded: called once, whatever stops the sound. */
   private onTakeOver: (() => void) | null = null;
+  private takeSilent = false;
   private playback: { context: AudioContext; source: AudioBufferSourceNode | null; buffer: AudioBuffer; gain: number; at: number; take: Take; backing: boolean; onOver: () => void } | null = null;
 
   constructor(options: Options) {
@@ -239,7 +244,8 @@ export class PracticePlayer {
       if (token !== this.token) throw new Error("Stopped while starting.");
       this.onTakeOver = onOver;
       this.setState("playing");
-      return { mode: "click", at: first + (COUNT_IN_CLICKS * 60) / clickBpm, position: 0, speed: 1, bpm: clickBpm, feel: 1 };
+      const beat = 60 / clickBpm;
+      return { mode: "click", at: first + COUNT_IN_CLICKS * beat, countAt: Array.from({ length: COUNT_IN_CLICKS }, (_, i) => first + i * beat), position: 0, speed: 1, bpm: clickBpm, feel: 1 };
     }
     const engine = this.engine!;
     const { audio } = this.session;
@@ -262,6 +268,19 @@ export class PracticePlayer {
       }
       throw error;
     }
+  }
+
+  /** Stops the click and track being heard, for the rest of the take. Its timing is not touched. */
+  silenceTake() {
+    if (!this.onTakeOver) return;
+    this.takeSilent = true;
+    (this.clickOnly ? this.clickTrack : this.engine)?.setSilent(true);
+  }
+
+  /** When each click falls, in seconds after the first beat of a take. */
+  clicksDuring(take: Pick<Take, "mode" | "position" | "speed" | "bpm" | "feel">, seconds: number): number[] {
+    if (take.mode === "click") return Array.from({ length: Math.ceil((seconds * take.bpm) / 60) }, (_, i) => (i * 60) / take.bpm);
+    return this.engine?.clicksAfter(take.position, take.speed, take.feel, seconds) ?? [];
   }
 
   /** Plays a take, alone or with what it was recorded against. Call directly from the tap. */
@@ -350,6 +369,11 @@ export class PracticePlayer {
     this.state = state;
     this.options.onState(state, message);
     if (state === "playing" || state === "loading") return;
+    if (this.takeSilent) {
+      this.takeSilent = false;
+      this.clickTrack.setSilent(false);
+      this.engine?.setSilent(false);
+    }
     const { onTakeOver } = this;
     this.onTakeOver = null;
     onTakeOver?.();

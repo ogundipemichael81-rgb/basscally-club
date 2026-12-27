@@ -1,5 +1,6 @@
 /** The microphone or audio interface. Asked for only when a member presses Record or Calibrate. */
 const INPUT_KEY = "basscally:recording-input";
+const INPUT_NAME_KEY = "basscally:recording-input-name";
 const OFFSET_KEY = "basscally:recording-offset:";
 
 export type AudioInput = { id: string; label: string };
@@ -21,7 +22,13 @@ function store(key: string, value: string) {
 }
 
 export const savedInput = () => stored(INPUT_KEY) ?? "";
-export const saveInput = (id: string) => store(INPUT_KEY, id);
+/** Some browsers hide the names until the microphone is used again, so the name is kept too. */
+export const savedInputName = () => stored(INPUT_NAME_KEY);
+/** Only for an input the member picked, so unplugging it for a day does not forget it. */
+export function saveInput(input: AudioInput) {
+  store(INPUT_KEY, input.id);
+  store(INPUT_NAME_KEY, input.label);
+}
 
 /** Each input has its own delay, so each keeps its own setting on this device. */
 export function savedOffsetMs(input: string): number | null {
@@ -40,8 +47,14 @@ export async function openMic(input: string): Promise<MediaStream> {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new DOMException("", "NotSupportedError");
   setAudioSession("play-and-record");
   try {
-    return await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, ...(input ? { deviceId: { ideal: input } } : {}) },
+    const ask = (deviceId?: string) => navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, ...(deviceId ? { deviceId: { exact: deviceId } } : {}) },
+    });
+    if (!input) return await ask();
+    // Browsers may ignore a mere preference. A picked input that is unplugged gives way to the default.
+    return await ask(input).catch((error: Error) => {
+      if (error.name === "OverconstrainedError" || error.name === "NotFoundError") return ask();
+      throw error;
     });
   } catch (error) {
     setAudioSession("playback");
