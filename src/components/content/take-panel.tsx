@@ -1,20 +1,22 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BeatLight } from "@/components/content/beat-light";
 import { Button } from "@/components/ui/button";
 import { ClickTrack } from "@/lib/metronome/click-track";
 import { mixClick, resumeContext } from "@/lib/metronome/click-sound";
 import { TakeError, type PracticeMode, type PracticePlayer, type TakeStart } from "@/lib/metronome/practice-player";
 import { closeMic, listInputs, micProblem, openMic, savedInput, savedInputName, savedOffsetMs, saveInput, saveOffsetMs, type AudioInput } from "@/lib/recording/mic";
-import { findMarker, measureOffset, OFFSET_LIMIT_MS, OFFSET_STEP_MS, takeWav, toOffsetMs } from "@/lib/recording/take-align";
-import { likelyDelay, TakeCapture } from "@/lib/recording/take-capture";
+import { measureOffset, OFFSET_LIMIT_MS, OFFSET_STEP_MS, takeWav, toOffsetMs } from "@/lib/recording/take-align";
+import { Fft } from "@/lib/recording/fft";
+import { CLEAN_FFT_SIZE, cleanTake, type Cleaned } from "@/lib/recording/take-clean";
+import { likelyDelay, TakeCapture, type Captured } from "@/lib/recording/take-capture";
 import { addTake, deleteTake, listTakes, TAKES_KEPT, type Take } from "@/lib/recording/take-store";
 
 const MAX_SECONDS = 180;
 const SHORTEST_SECONDS = 0.5;
 const TOO_QUIET = 0.01;
-const LISTEN_MS = 80;
+/** Kept before the start of a take, so its timing can still be moved. */
+const LEAD_SECONDS = 0.25;
 const CALIBRATION_BPM = 90;
 const CALIBRATION_NOTES = 4;
 const LABEL = "font-[family-name:var(--font-mono)] text-[10px] uppercase tracking-wider text-[var(--color-text-dim)]";
@@ -44,6 +46,16 @@ function describe(take: Take): string {
   return `${new Date(take.createdAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${clock(take.seconds)} · ${tempo}`;
 }
 
+/** Takes the speaker's sound out of the recording, away from the page so it does not freeze. */
+function clean({ mic, sent, sampleRate }: Captured): Promise<Cleaned> {
+  return new Promise<Cleaned>((resolve, reject) => {
+    const worker = new Worker(new URL("../../lib/recording/clean-worker.ts", import.meta.url), { type: "module" });
+    worker.onmessage = ({ data }: MessageEvent<Cleaned>) => { worker.terminate(); resolve(data); };
+    worker.onerror = () => { worker.terminate(); reject(new Error("The worker did not start.")); };
+    worker.postMessage({ mic, sent, sampleRate });
+  }).catch(() => cleanTake(new Fft(CLEAN_FFT_SIZE), mic, sent, sampleRate));
+}
+
 /** Record yourself and listen back. Everything stays in this browser: nothing here uses the network. */
 export function TakePanel({ contentId, memberId, title, mode, disabled, getPlayer, onLock, onTakeStarted }: Props) {
   const owner = `${memberId}:${contentId}`;
@@ -56,8 +68,6 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
   const [input, setInput] = useState("");
   const [offsetMs, setOffsetMs] = useState(0);
   const [saving, setSaving] = useState<string | null>(null);
-  /** The beat to follow by eye while recording. `silent` once the sound had to be turned off. */
-  const [light, setLight] = useState<{ context: AudioContext; beats: number[]; silent: boolean } | null>(null);
   const [message, setMessage] = useState<{ text: string; problem?: boolean } | null>(null);
   /** Whatever is using the microphone now, and how to drop it at once. */
   const cancelRef = useRef<(() => void) | null>(null);
@@ -112,26 +122,9 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
     let stream: MediaStream | null = null;
     let capture: TakeCapture | null = null;
     let timer: ReturnType<typeof setInterval> | undefined;
-    let ear: ReturnType<typeof setInterval> | undefined;
     let cancelled = false;
-    // The click is only a guide: if the microphone can hear it, the beat is shown instead.
-    const goSilent = () => {
-      clearInterval(ear);
-      player.silenceTake();
-      setLight((shown) => shown && { ...shown, silent: true });
-    };
-    // Headphones pulled out mid-take: the sound would move to the speaker.
-    let plugged = "";
-    const devices = async () => (await navigator.mediaDevices.enumerateDevices()).map((device) => device.kind + device.label).sort().join();
-    const replugged = () => void devices().then((now) => { if (now !== plugged) goSilent(); });
-    const quiet = () => {
-      clearInterval(timer);
-      clearInterval(ear);
-      navigator.mediaDevices.removeEventListener?.("devicechange", replugged);
-      setLight(null);
-    };
     const release = () => {
-      quiet();
+      clearInterval(timer);
       capture?.cancel();
       closeMic(stream);
       cancelRef.current = null;
@@ -143,28 +136,24 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
     try {
       player.pause();
       const context = player.openTakeClock();
-      ({ stream } = await open(context));
+      const opened = await open(context);
+      ({ stream } = opened);
       await player.loadForTake(mode);
       if (cancelled) { closeMic(stream); return; }
       await resumeContext(context);
       capture = new TakeCapture(context, stream);
-      plugged = await devices();
       await capture.start();
       if (cancelled) return;
       const taken = capture;
-      const start = await player.startTake(() => {
-        quiet();
+      const start = await player.startTake(taken.guide, () => {
+        clearInterval(timer);
         cancelRef.current = null;
-        void save(taken, stream, context, start);
+        // The browser's own figure for the delay is only settled once sound has been running.
+        if (savedOffsetMs(opened.used) === null) setOffsetMs(toOffsetMs(likelyDelay(context, opened.stream)));
+        void save(taken, stream, start, opened.used);
       });
       onTakeStarted();
-      setLight({ context, beats: [...start.countAt, ...player.clicksDuring(start, MAX_SECONDS).map((at) => start.at + at)], silent: false });
-      ear = setInterval(() => {
-        if (context.currentTime >= start.at) clearInterval(ear);
-        else if (taken.hearsClicks(start.countAt)) goSilent();
-      }, LISTEN_MS);
-      navigator.mediaDevices.addEventListener?.("devicechange", replugged);
-      setSeconds(-1);
+      setSeconds(Math.min(0, context.currentTime - start.at + 0.3));
       setPhase("recording");
       timer = setInterval(() => {
         const passed = context.currentTime - start.at;
@@ -180,24 +169,31 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
     }
   };
 
-  const save = async (capture: TakeCapture, stream: MediaStream | null, context: AudioContext, start: TakeStart) => {
+  const save = async (capture: TakeCapture, stream: MediaStream | null, start: TakeStart, used: string) => {
     setPhase("saving");
     try {
-      const { audio, type } = await capture.stop();
+      const captured = await capture.stop();
       closeMic(stream);
-      const samples = (await context.decodeAudioData(audio.slice(0))).getChannelData(0);
-      const marker = findMarker(samples, context.sampleRate);
-      if (marker === null) throw new TakeError("This take could not be lined up with the beat, so it was not kept. Please record it again.");
-      const startSeconds = marker + (start.at - capture.markerAt);
-      const length = Math.min(MAX_SECONDS, samples.length / context.sampleRate - startSeconds);
+      const { sampleRate } = captured;
+      const first = start.at - captured.from;
+      const length = Math.min(MAX_SECONDS, captured.mic.length / sampleRate - first);
       if (length < SHORTEST_SECONDS) {
         setMessage({ text: "Stopped before the first beat, so nothing was kept." });
         return;
       }
-      const peak = loudest(samples.subarray(Math.round(startSeconds * context.sampleRate)));
+      const { samples, heard, delaySeconds } = await clean(captured);
+      if (heard) {
+        // The microphone heard the speaker, so the delay is known exactly: no need to calibrate.
+        const ms = toOffsetMs(delaySeconds);
+        setOffsetMs(ms);
+        saveOffsetMs(used, ms);
+      }
+      const startSeconds = Math.min(LEAD_SECONDS, first);
+      const audio = takeWav(samples, sampleRate, first - startSeconds, startSeconds + length);
+      const peak = loudest(samples.subarray(Math.round(first * sampleRate)));
       const { mode: takeMode, position, speed, bpm, feel } = start;
       try {
-        setTakes(await addTake({ id: crypto.randomUUID(), owner, createdAt: Date.now(), audio, type, startSeconds, seconds: length, peak, mode: takeMode, position, speed, bpm, feel }));
+        setTakes(await addTake({ id: crypto.randomUUID(), owner, createdAt: Date.now(), audio, type: "audio/wav", startSeconds, seconds: length, peak, mode: takeMode, position, speed, bpm, feel }));
       } catch {
         throw new TakeError("This browser could not save the take. Free some space, or leave private browsing, and try again.");
       }
@@ -247,7 +243,7 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
       for (const at of getPlayer()?.clicksDuring(take, take.seconds) ?? []) mixClick(mix, 48_000, at);
       wav = takeWav(mix, 48_000, 0, take.seconds);
     } else {
-      wav = takeWav(samples, 48_000, take.startSeconds, take.seconds);
+      wav = takeWav(samples, 48_000, take.startSeconds + offsetMs / 1000, take.seconds);
     }
     const url = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
     const link = document.createElement("a");
@@ -314,13 +310,10 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
       });
       if (cancelled) return;
       clicks.stop();
-      const { audio } = await capture.stop();
-      const samples = (await context.decodeAudioData(audio)).getChannelData(0);
-      const marker = findMarker(samples, context.sampleRate);
-      const shift = (marker ?? 0) - capture.markerAt;
-      const result = marker === null ? null : measureOffset(samples, context.sampleRate, notes.map((at) => at + shift));
-      if (!result?.ok) {
-        setMessage({ text: result?.reason === "uneven" ? "Those notes were not close enough to the clicks to measure. Please try again." : "We could not hear four clear notes. Check your input and try again.", problem: true });
+      const { mic, from, sampleRate } = await capture.stop();
+      const result = measureOffset(mic, sampleRate, notes.map((at) => at - from));
+      if (!result.ok) {
+        setMessage({ text: result.reason === "uneven" ? "Those notes were not close enough to the clicks to measure. Please try again." : "We could not hear four clear notes. Check your input and try again.", problem: true });
       } else if (Math.abs(result.offsetSeconds) * 1000 > OFFSET_LIMIT_MS) {
         setMessage({ text: "The delay is too long to correct. Wireless headphones and speakers cause this: use a wire and try again.", problem: true });
       } else {
@@ -355,13 +348,7 @@ export function TakePanel({ contentId, memberId, title, mode, disabled, getPlaye
           </select>
         </label>
       </div>
-      {light && (light.silent || seconds < 0) ? (
-        <div className="mt-3">
-          <BeatLight context={light.context} beats={light.beats} large={light.silent} />
-          {light.silent ? <p className="mt-2 text-sm" role="status">Your mic can hear the click, so the sound is off to keep it out of your take. Follow the light.</p> : null}
-        </div>
-      ) : null}
-      <p className="mt-2 text-sm text-[var(--color-text-muted)]" role="status">{status ?? "Turn your amp on and put your phone or laptop near it. Wear wired headphones so the track stays out of your recording."}</p>
+      <p className="mt-2 text-sm text-[var(--color-text-muted)]" role="status">{phase === "recording" ? <span aria-hidden="true" className="mr-2 inline-block size-3 rounded-full bg-[var(--color-success)] align-[-1px]" /> : null}{status ?? "Turn your amp on and put your phone or laptop near it. Wear wired headphones so the track stays out of your recording."}</p>
       {message ? <p className={`mt-3 text-sm ${message.problem ? "text-[var(--color-warning)]" : "text-[var(--color-text-muted)]"}`} role={message.problem ? "alert" : "status"}>{message.text}</p> : null}
 
       {takes.length > 0 ? (

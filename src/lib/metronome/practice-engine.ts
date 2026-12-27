@@ -1,19 +1,15 @@
 import type { StretchNode } from "signalsmith-stretch";
 import { leadingPaddingSeconds, trimStart } from "../audio/leading-padding";
 import { firstBeatIndexAtOrAfter } from "./beat-schedule";
-import { cancelClicks, createPlaybackContext, HORIZON_SECONDS, PUMP_MS, resumeContext, scheduleClick, ScreenHold, setBusSilent, type Click } from "./click-sound";
+import { cancelClicks, createPlaybackContext, HORIZON_SECONDS, PUMP_MS, resumeContext, scheduleClick, ScreenHold, type Click } from "./click-sound";
 import { beatsWithFeel, planCountIn, type Feel } from "./tempo";
 import { clockTimeOf, positionAt, type Timeline } from "./timeline";
 
 const FADE_SECONDS = 0.008;
 const STRETCH_MODULE_URL = "/audio-engine/signalsmith-stretch-1.3.2.js";
 
-/** "always" counts in even when the clicks are off, for recording. */
-export type CountIn = boolean | "always";
-/** The first beat after a start: when it sounds, where it is in the track, and the count-in clicks before it. */
-export type EngineStart = { at: number; position: number; countAt: number[] };
-/** For recording against a track with no known beats. */
-const PLAIN_COUNT_SECONDS = 0.6;
+/** The first beat after a start: when it sounds, and where it is in the track. */
+export type EngineStart = { at: number; position: number };
 type Voice = "direct" | "stretch";
 type Options = {
   beats: readonly number[];
@@ -39,6 +35,7 @@ export class PracticeEngine {
   private stretch: StretchNode | null = null;
   private trackBus: GainNode | null = null;
   private clickBus: GainNode | null = null;
+  private copy: AudioNode | null = null;
   private stretchGain: GainNode | null = null;
   private direct: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
   private voice: Voice | null = null;
@@ -126,30 +123,27 @@ export class PracticeEngine {
   }
 
   /** `countIn` plays four clicks first, leading into the track's beat. */
-  async play(position: number, rate: number, countIn: CountIn = false): Promise<EngineStart> {
+  async play(position: number, rate: number, countIn = false): Promise<EngineStart> {
     const context = this.context;
     if (!context || !this.ready) throw new Error("The metronome is not ready.");
     await resumeContext(context);
     return this.begin(this.clamp(position), rate, countIn);
   }
 
-  private begin(position: number, rate: number, countIn: CountIn): EngineStart {
+  private begin(position: number, rate: number, countIn: boolean): EngineStart {
     this.stop();
     const now = this.context!.currentTime;
     const firstBeat = firstBeatIndexAtOrAfter(this.beats, position);
-    const plan = countIn === "always" || (countIn && this.clicksOn)
+    const plan = countIn && this.clicksOn
       ? planCountIn(this.beats, firstBeat, position, rate, this.lead)
       : null;
-    const plain = plan || countIn !== "always" ? null : { startsIn: this.lead + 4 * PLAIN_COUNT_SECONDS, clicksIn: [0, 1, 2, 3].map((i) => this.lead + i * PLAIN_COUNT_SECONDS) };
-    const count = plan ?? plain;
-    const countAt = (count?.clicksIn ?? []).map((seconds) => now + seconds);
-    this.moveTo({ startsAt: now + (count?.startsIn ?? this.lead), position, rate });
-    for (const at of countAt) this.clicks.push(scheduleClick(this.context!, this.clickBus!, at));
-    this.countingIn = count !== null;
+    this.moveTo({ startsAt: now + (plan?.startsIn ?? this.lead), position, rate });
+    for (const seconds of plan?.clicksIn ?? []) this.clicks.push(scheduleClick(this.context!, this.clickBus!, now + seconds));
+    this.countingIn = plan !== null;
     this.timer = setInterval(() => this.pump(), PUMP_MS);
     this.screen.hold();
     const from = plan ? this.beats[firstBeat] : position;
-    return { at: clockTimeOf(this.line!, from), position: from, countAt };
+    return { at: clockTimeOf(this.line!, from), position: from };
   }
 
   /** A change during the count-in starts the count again, so it always leads into the beat. */
@@ -182,9 +176,17 @@ export class PracticeEngine {
     this.refreshClicks();
   }
 
-  /** Everything carries on in time, without a sound. */
-  setSilent(silent: boolean) {
-    for (const bus of [this.trackBus, this.clickBus]) if (bus) setBusSilent(bus, silent);
+  /** Sends a copy of everything that is played to `node`, or stops doing so. */
+  copyTo(node: AudioNode | null) {
+    for (const bus of [this.trackBus, this.clickBus]) {
+      if (!bus) continue;
+      if (this.copy) bus.disconnect(this.copy);
+      if (node) bus.connect(node);
+      // Both speakers then play the same thing, which is what take-clean.ts can recognise.
+      bus.channelCount = node ? 1 : 2;
+      bus.channelCountMode = node ? "explicit" : "max";
+    }
+    this.copy = node;
   }
 
   /** When the clicks sound, in seconds after the track passes `position`. */

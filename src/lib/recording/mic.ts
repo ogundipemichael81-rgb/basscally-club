@@ -44,7 +44,7 @@ function setAudioSession(type: "playback" | "play-and-record") {
 }
 
 export async function openMic(input: string): Promise<MediaStream> {
-  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") throw new DOMException("", "NotSupportedError");
+  if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === "undefined") throw new DOMException("", "NotSupportedError");
   setAudioSession("play-and-record");
   try {
     const ask = (deviceId?: string) => navigator.mediaDevices.getUserMedia({
