@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { measureOffset, takeWav, toOffsetMs } from "../src/lib/recording/take-align.ts";
+import { clickHeard } from "../src/lib/recording/click-heard.ts";
 import { mixClick } from "../src/lib/metronome/click-sound.ts";
 import { placeTake } from "../src/lib/metronome/practice-player.ts";
 
@@ -35,4 +36,25 @@ test("the downloaded file holds only the take", () => {
   const samples = new Float32Array(48_000 * 4); samples[96_000] = 0.5; const view = new DataView(takeWav(samples, 48_000, 2, 1.5)); assert.equal(view.byteLength, 44 + 72_000 * 2); assert.equal(view.getInt16(44, true), 16383);
 });
 test("the click mixed into a copy lands on its beat", () => { const out = new Float32Array(48_000); mixClick(out, 48_000, 0.5); assert.equal(out.findIndex((v) => Math.abs(v) > 0.001) > 24_000, true); assert.equal(out.findIndex((v) => Math.abs(v) > 0.001) < 24_100, true); assert.ok(Math.max(...out) > 0.2); });
+/** A take in Click only. `leak` is how loud the microphone hears the speaker, with a room around it. */
+const taken = ({ bpm = 100, secs = 8, late = 0.09, leak = 0, noise = 0.001, rate = 48_000, bass = 0.4, loose = 0.015 }) => {
+  const beat = 60 / bpm; const out = new Float32Array(Math.round((secs + 0.3) * rate)).map(() => random() * 2 * noise); const at = []; for (let t = 0.2; t < secs; t += beat) at.push(t);
+  const put = (from, one, by) => { for (let k = Math.max(0, -from); k < one.length && from + k < out.length; k += 1) out[from + k] += one[k] * by; };
+  const click = new Float32Array(Math.round(0.05 * rate)); mixClick(click, rate, 0); const notes = [41, 55, 98, 73, 131].map((hz) => { const n = new Float32Array(Math.round(0.9 * rate)); pluck(n, rate, 0, hz, { level: bass }); return n; });
+  for (const [i, t] of at.entries()) {
+    if (leak) for (const [d, by] of [[0, 1], [0.004, 0.5], [0.013, -0.4], [0.031, 0.25], [0.06, 0.12]]) put(Math.round((t + late + d) * rate), click, (by * leak) / 0.35);
+    if (bass) { const from = Math.round((t + late + random() * 2 * loose) * rate); put(from, notes[i % 5], 1); put(from, new Float32Array(Math.round(0.02 * rate)).map((_, k) => random() * bass * 0.5 * Math.exp(-k / (0.004 * rate))), 1); }
+  }
+  return clickHeard(out, rate, at);
+};
+test("a click the microphone heard is found, with its delay to 6 ms, under the bass", () => {
+  const bad = [];
+  for (const bpm of [40, 60, 100, 150, 240]) for (const late of [0.02, 0.09, 0.2]) for (const leak of [0.3, 0.05, 0.02]) for (const rate of [44_100, 48_000]) { const got = taken({ bpm, late, leak, rate, bass: 0.3 }); if (!got || Math.abs(got.delaySeconds - late) >= 0.006) bad.push(`${bpm} ${late} ${leak} ${rate}: ${JSON.stringify(got)}`); }
+  assert.deepEqual(bad, []); assert.ok(taken({ secs: 2, leak: 0.1 })); assert.ok(taken({ leak: 0.01, bass: 0 }));
+});
+test("with headphones no click is imagined: silence, hiss, and tight or loose playing", () => {
+  const bad = [];
+  for (const bpm of [40, 60, 100, 150, 240]) for (const rate of [44_100, 48_000]) for (const loose of [0, 0.004, 0.02]) for (const secs of [2, 8]) if (taken({ bpm, rate, loose, secs })) bad.push(`${bpm} ${rate} ${loose} ${secs}`);
+  assert.deepEqual(bad, []); for (const noise of [0, 0.001, 0.05]) assert.equal(taken({ bass: 0, noise }), null); assert.equal(clickHeard(new Float32Array(100), 48_000, [0]), null);
+});
 console.log(`${passed} tests passed`);

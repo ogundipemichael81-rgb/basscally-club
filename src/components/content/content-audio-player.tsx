@@ -343,7 +343,7 @@ export function ContentAudioPlayer({ contentId, title, practiceSequence = [], cl
         </fieldset>
       ) : null}
       </fieldset>
-      {memberId ? <TakePanel contentId={contentId} memberId={memberId} title={title} mode={mode} disabled={state === "loading" || metronome === "loading"} getPlayer={() => playerRef.current} onLock={setLocked} onTakeStarted={() => logRef.current?.takeStarted()} /> : null}
+      {memberId ? <TakePanel contentId={contentId} memberId={memberId} title={title} disabled={state === "loading" || metronome === "loading"} getPlayer={() => playerRef.current} onLock={setLocked} onClickOnly={() => changeMode("click")} onTakeStarted={() => logRef.current?.takeStarted()} /> : null}
       {metronomeError ? <p className="mt-3 text-sm text-[var(--color-warning)]" role="status">{metronomeError}</p> : null}
       {error ? <p className="mt-3 text-sm text-[var(--color-danger)]" role="alert">{error}</p> : null}
       {checkIn && !locked ? <CheckInCard key={checkIn.id} contentId={contentId} snapshot={checkIn} onAnswered={() => logRef.current?.checkedIn()} onClose={() => { logRef.current?.checkedIn(); setCheckIn(null); }} /> : null}

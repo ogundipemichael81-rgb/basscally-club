@@ -25,10 +25,10 @@ function setup({ load = async () => {}, play = async () => {} } = {}) {
     async load(fetchTrack) { await fetchTrack(); await load(); this.ready = true; },
     async play(position, rate, countIn) { log.push(`engine play ${position} @${rate}${countIn ? " counted" : ""}`); await play(); this.playing = true; this.position = position; },
     pause() { this.playing = false; return this.position; }, seek(s) { this.position = s; }, setRate(r) { log.push(`engine rate ${r}`); },
-    setClicks(on) { this.clicks = on; }, setFeel(f) { this.feel = f; }, copy: null, copyTo(node) { this.copy = node; }, dispose() { log.push("engine dispose"); },
+    setClicks(on) { this.clicks = on; }, setFeel(f) { this.feel = f; }, dispose() { log.push("engine dispose"); },
   };
   let clickEvents;
-  const click = { on: false, copy: null, copyTo(node) { this.copy = node; }, start(bpm) { log.push(`click ${bpm}`); if (this.fail) return Promise.reject(new Error("blocked")); this.on = true; return Promise.resolve(); }, stop() { this.on = false; }, setBpm(b) { log.push(`click bpm ${b}`); }, dispose() {} };
+  const click = { on: false, start(bpm) { log.push(`click ${bpm}`); if (this.fail) return Promise.reject(new Error("blocked")); this.on = true; return Promise.resolve(); }, stop() { this.on = false; }, setBpm(b) { log.push(`click bpm ${b}`); }, dispose() {} };
   const player = new PracticePlayer({
     createClickTrack: (events) => { clickEvents = events; return click; },
     createSession: (events) => { sessionEvents = events; return session; },
@@ -169,13 +169,10 @@ await test("encoder silence is removed only when the browser left it in", () => 
   assert.equal(leadingPaddingSeconds(20, 20), 0); assert.equal(leadingPaddingSeconds(20.001, 20), 0); assert.equal(leadingPaddingSeconds(20.05, undefined), 0);
   assert.ok(Math.abs(leadingPaddingSeconds(20.05, 20) - 0.02506) < 0.0001);
 });
-await test("a take plays what the member chose, and only the recorder's copy ends with it", async () => {
-  for (const [mode, clicks] of [["both", true], ["track", false]]) {
-    const t = setup(); await t.player.setMode(mode); await t.player.loadForTake(mode); let over = 0; const guide = {}; const start = await t.player.startTake(guide, () => { over += 1; });
-    assert.equal(start.mode, mode); assert.equal(t.engine.playing, true); assert.equal(t.engine.clicks, clicks); assert.equal(t.engine.copy, guide); assert.ok(!t.log.some((l) => l.includes("counted")));
-    t.player.pause(); assert.equal(over, 1); assert.equal(t.engine.copy, null);
-  }
-  const t = setup(); await t.player.setMode("click"); await t.player.loadForTake("click"); const guide = {}; await t.player.startTake(guide, () => {}); assert.equal(t.click.on, true); assert.equal(t.click.copy, guide); t.player.pause(); assert.equal(t.click.copy, null);
+await test("a take plays the click alone, never the track, and ends once", async () => {
+  const t = setup(); t.player.setMode("both"); t.player.pause(); t.player.setMode("click"); t.player.setClickBpm(96); let over = 0;
+  const start = await t.player.startTake(() => { over += 1; }); assert.equal(start.bpm, 96); assert.equal(t.click.on, true); assert.equal(t.engine.playing, false); assert.equal(t.session.playing, false);
+  t.player.pause(); t.player.pause(); assert.equal(over, 1); assert.equal(t.click.on, false);
 });
 console.log(`PRACTICE_PLAYER_PASS (${passed})`);
 process.exit(0);
