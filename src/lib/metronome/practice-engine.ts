@@ -1,7 +1,7 @@
 import type { StretchNode } from "signalsmith-stretch";
 import { leadingPaddingSeconds, trimStart } from "../audio/leading-padding";
 import { firstBeatIndexAtOrAfter } from "./beat-schedule";
-import { cancelClicks, createPlaybackContext, HORIZON_SECONDS, PUMP_MS, resumeContext, scheduleClick, ScreenHold, type Click } from "./click-sound";
+import { cancelClicks, createPlaybackContext, HORIZON_SECONDS, PUMP_MS, resumeContext, scheduleClick, ScreenHold, setBusSilent, type Click } from "./click-sound";
 import { beatsWithFeel, planCountIn, type Feel } from "./tempo";
 import { clockTimeOf, positionAt, type Timeline } from "./timeline";
 
@@ -10,8 +10,10 @@ const STRETCH_MODULE_URL = "/audio-engine/signalsmith-stretch-1.3.2.js";
 
 /** "always" counts in even when the clicks are off, for recording. */
 export type CountIn = boolean | "always";
-/** The first beat after a start: when it sounds, and where it is in the track. */
-export type EngineStart = { at: number; position: number };
+/** The first beat after a start: when it sounds, where it is in the track, and the count-in clicks before it. */
+export type EngineStart = { at: number; position: number; countAt: number[] };
+/** For recording against a track with no known beats. */
+const PLAIN_COUNT_SECONDS = 0.6;
 type Voice = "direct" | "stretch";
 type Options = {
   beats: readonly number[];
@@ -138,13 +140,16 @@ export class PracticeEngine {
     const plan = countIn === "always" || (countIn && this.clicksOn)
       ? planCountIn(this.beats, firstBeat, position, rate, this.lead)
       : null;
-    this.moveTo({ startsAt: now + (plan?.startsIn ?? this.lead), position, rate });
-    for (const seconds of plan?.clicksIn ?? []) this.clicks.push(scheduleClick(this.context!, this.clickBus!, now + seconds));
-    this.countingIn = plan !== null;
+    const plain = plan || countIn !== "always" ? null : { startsIn: this.lead + 4 * PLAIN_COUNT_SECONDS, clicksIn: [0, 1, 2, 3].map((i) => this.lead + i * PLAIN_COUNT_SECONDS) };
+    const count = plan ?? plain;
+    const countAt = (count?.clicksIn ?? []).map((seconds) => now + seconds);
+    this.moveTo({ startsAt: now + (count?.startsIn ?? this.lead), position, rate });
+    for (const at of countAt) this.clicks.push(scheduleClick(this.context!, this.clickBus!, at));
+    this.countingIn = count !== null;
     this.timer = setInterval(() => this.pump(), PUMP_MS);
     this.screen.hold();
     const from = plan ? this.beats[firstBeat] : position;
-    return { at: clockTimeOf(this.line!, from), position: from };
+    return { at: clockTimeOf(this.line!, from), position: from, countAt };
   }
 
   /** A change during the count-in starts the count again, so it always leads into the beat. */
@@ -175,6 +180,16 @@ export class PracticeEngine {
   setClicks(on: boolean) {
     this.clicksOn = on;
     this.refreshClicks();
+  }
+
+  /** Everything carries on in time, without a sound. */
+  setSilent(silent: boolean) {
+    for (const bus of [this.trackBus, this.clickBus]) if (bus) setBusSilent(bus, silent);
+  }
+
+  /** When the clicks sound, in seconds after the track passes `position`. */
+  clicksAfter(position: number, rate: number, feel: Feel, seconds: number): number[] {
+    return beatsWithFeel(this.options.beats, feel).map((beat) => (beat - position) / rate).filter((at) => at > -0.001 && at < seconds);
   }
 
   /** Click on every beat, every other beat, or twice a beat. */

@@ -102,6 +102,10 @@ test("members only, own rows only, and nothing in the audio code", () => {
   assert.doesNotMatch(read("src/components/content/content-audio-player.tsx"), /practice_speed_\$/);
   assert.match(read("supabase/migrations/20261226120000_practice_sessions.sql"), /ENABLE ROW LEVEL SECURITY/);
 });
+test("a moment of the track while the click loads is not a mode that was used", () => {
+  const t = setup(); t.log.setPlaying(true); t.jump(1); t.log.setMetronomeOn(true); t.wait(20); t.log.close(); assert.deepEqual(t.last().modesUsed, ["both"]);
+  const u = setup(); u.log.setPlaying(true); u.jump(2); u.log.close(); assert.deepEqual(u.last().modesUsed, ["track"]);
+});
 test("the check-in comes after 2 minutes, across repeats, and not again until there is more practice", () => {
   const t = setup(); t.log.setPlaying(true); t.wait(70); t.log.ended(); assert.equal(t.log.checkIn(), null);
   t.log.setPlaying(true); t.wait(60); t.log.ended(); t.jump(30); const asked = t.log.checkIn();
