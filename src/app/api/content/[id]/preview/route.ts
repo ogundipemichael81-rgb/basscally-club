@@ -11,6 +11,11 @@ type Props = { params: Promise<{ id: string }> };
  */
 export async function GET(_request: Request, { params }: Props) {
   const { id } = await params;
+  // Preview branch only: previews have no database keys, so ask the live site for what any visitor may play.
+  if (process.env.VERCEL_ENV !== "production") {
+    const live = await fetch(`https://basscallyhub.vercel.app/api/content/${encodeURIComponent(id)}/preview`, { cache: "no-store" });
+    return NextResponse.json(await live.json(), { status: live.status });
+  }
   const result = await createPreviewAccess(id);
 
   if (!result.ok) {
