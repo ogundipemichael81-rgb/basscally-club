@@ -7,13 +7,8 @@ import type { Take } from "@/lib/recording/take-store";
 export type MetronomeState = "off" | "loading" | "on";
 export type PracticeMode = "track" | "both" | "click";
 
-/** When a take's first beat sounds, and everything needed to play along with it again. */
-export type TakeStart = Pick<Take, "mode" | "position" | "speed" | "bpm" | "feel"> & {
-  at: number;
-  /** When the count-in clicks before it sound. */
-  countAt: number[];
-};
-const COUNT_IN_CLICKS = 4;
+/** When a take starts, and everything needed to play along with it again. */
+export type TakeStart = Pick<Take, "mode" | "position" | "speed" | "bpm" | "feel"> & { at: number };
 
 type SessionEvents = {
   onState: (state: DropAudioState, message?: string) => void;
@@ -81,7 +76,6 @@ export class PracticePlayer {
   private token = 0;
   /** Set while a take is being recorded: called once, whatever stops the sound. */
   private onTakeOver: (() => void) | null = null;
-  private takeSilent = false;
   private playback: { context: AudioContext; source: AudioBufferSourceNode | null; buffer: AudioBuffer; gain: number; at: number; take: Take; backing: boolean; onOver: () => void } | null = null;
 
   constructor(options: Options) {
@@ -234,29 +228,33 @@ export class PracticePlayer {
     await this.engine!.load(() => this.options.fetchTrack(this.session.currentUrl));
   }
 
-  /** Counts in and plays in the current mode, always through Web Audio so that all share one clock. */
-  async startTake(onOver: () => void): Promise<TakeStart> {
+  /**
+   * Plays the current mode, always through Web Audio so that all share one clock. A copy of
+   * everything played goes to `guide`.
+   */
+  async startTake(guide: AudioNode, onOver: () => void): Promise<TakeStart> {
     this.stopTakePlayback();
     const token = ++this.token;
     if (this.clickOnly) {
       const { clickBpm } = this;
+      this.clickTrack.copyTo(guide);
       const first = await this.clickTrack.start(clickBpm);
       if (token !== this.token) throw new Error("Stopped while starting.");
       this.onTakeOver = onOver;
       this.setState("playing");
-      const beat = 60 / clickBpm;
-      return { mode: "click", at: first + COUNT_IN_CLICKS * beat, countAt: Array.from({ length: COUNT_IN_CLICKS }, (_, i) => first + i * beat), position: 0, speed: 1, bpm: clickBpm, feel: 1 };
+      return { mode: "click", at: first, position: 0, speed: 1, bpm: clickBpm, feel: 1 };
     }
     const engine = this.engine!;
     const { audio } = this.session;
     const clicks = this.metronome === "on";
     const position = audio.ended || audio.currentTime > engine.duration - 1 ? 0 : audio.currentTime;
+    engine.copyTo(guide);
     engine.setClicks(clicks);
     this.engineActive = true;
     this.session.pause();
     this.setState("loading");
     try {
-      const start = await engine.play(position, this.speed, "always");
+      const start = await engine.play(position, this.speed, this.countIn);
       if (token !== this.token) throw new Error("Stopped while starting.");
       this.onTakeOver = onOver;
       this.followEngine();
@@ -270,14 +268,7 @@ export class PracticePlayer {
     }
   }
 
-  /** Stops the click and track being heard, for the rest of the take. Its timing is not touched. */
-  silenceTake() {
-    if (!this.onTakeOver) return;
-    this.takeSilent = true;
-    (this.clickOnly ? this.clickTrack : this.engine)?.setSilent(true);
-  }
-
-  /** When each click falls, in seconds after the first beat of a take. */
+  /** When each click falls, in seconds after the start of a take. */
   clicksDuring(take: Pick<Take, "mode" | "position" | "speed" | "bpm" | "feel">, seconds: number): number[] {
     if (take.mode === "click") return Array.from({ length: Math.ceil((seconds * take.bpm) / 60) }, (_, i) => (i * 60) / take.bpm);
     return this.engine?.clicksAfter(take.position, take.speed, take.feel, seconds) ?? [];
@@ -369,11 +360,8 @@ export class PracticePlayer {
     this.state = state;
     this.options.onState(state, message);
     if (state === "playing" || state === "loading") return;
-    if (this.takeSilent) {
-      this.takeSilent = false;
-      this.clickTrack.setSilent(false);
-      this.engine?.setSilent(false);
-    }
+    this.clickTrack.copyTo(null);
+    this.engine?.copyTo(null);
     const { onTakeOver } = this;
     this.onTakeOver = null;
     onTakeOver?.();

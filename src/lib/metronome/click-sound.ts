@@ -4,14 +4,6 @@ export const HORIZON_SECONDS = 1.3;
 export const PUMP_MS = 100;
 const RESUME_TIMEOUT_MS = 4000;
 
-/** Within a few thousandths of a second, without a pop. */
-export function setBusSilent(bus: GainNode, silent: boolean) {
-  const now = bus.context.currentTime;
-  bus.gain.cancelScheduledValues(now);
-  bus.gain.setTargetAtTime(silent ? 0 : 1, now, 0.002);
-  bus.gain.setValueAtTime(silent ? 0 : 1, now + 0.03);
-}
-
 /** The same click as samples, mixed into `out` from `at` seconds. */
 export function mixClick(out: Float32Array, sampleRate: number, at: number) {
   const from = Math.round(at * sampleRate);

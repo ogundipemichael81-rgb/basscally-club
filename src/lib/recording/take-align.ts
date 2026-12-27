@@ -1,54 +1,4 @@
-/**
- * Lines a recording up with the audio clock. No browser features, so scripts/test-takes.mjs can run it.
- *
- * Recorders start late by an unknown amount. So a short sound is put into the recording itself,
- * never into the speakers, at a known clock time. Finding it again gives the exact place of
- * every later moment. It is cut off with the count-in, so it is never heard.
- */
-export const MARKER_SECONDS = 0.05;
-const MARKER_FROM_HZ = 1000;
-const MARKER_TO_HZ = 4000;
-const SEARCH_SECONDS = 4;
-const COARSE = 4;
-const MATCH = 0.6;
-
-export function markerSamples(sampleRate: number): Float32Array<ArrayBuffer> {
-  const out = new Float32Array(Math.round(MARKER_SECONDS * sampleRate));
-  for (let i = 0; i < out.length; i += 1) {
-    const time = i / sampleRate;
-    const phase = 2 * Math.PI * (MARKER_FROM_HZ * time + ((MARKER_TO_HZ - MARKER_FROM_HZ) * time * time) / (2 * MARKER_SECONDS));
-    out[i] = 0.6 * Math.sin(phase) * Math.sin((Math.PI * i) / out.length) ** 2;
-  }
-  return out;
-}
-
-function bestMatch(samples: Float32Array, marker: Float32Array, from: number, to: number, step: number) {
-  let markerEnergy = 0;
-  for (let i = 0; i < marker.length; i += step) markerEnergy += marker[i] ** 2;
-  let best = { at: -1, score: 0 };
-  for (let at = Math.max(0, from); at < Math.min(to, samples.length - marker.length); at += step) {
-    let dot = 0;
-    let energy = 0;
-    for (let i = 0; i < marker.length; i += step) {
-      const value = samples[at + i];
-      dot += value * marker[i];
-      energy += value * value;
-    }
-    if (energy < markerEnergy * 0.001) continue;
-    const score = dot / Math.sqrt(energy * markerEnergy);
-    if (score > best.score) best = { at, score };
-  }
-  return best;
-}
-
-/** Seconds into the recording at which the marker starts, or null when it is not there. */
-export function findMarker(samples: Float32Array, sampleRate: number): number | null {
-  const marker = markerSamples(sampleRate);
-  const rough = bestMatch(samples, marker, 0, SEARCH_SECONDS * sampleRate, COARSE);
-  if (rough.score < MATCH) return null;
-  return bestMatch(samples, marker, rough.at - COARSE * 2, rough.at + COARSE * 2, 1).at / sampleRate;
-}
-
+/** Works out how late an input is, and cuts and saves takes. No browser features, so scripts/test-takes.mjs can run it. */
 const BEFORE = 0.12;
 const AFTER = 0.32;
 const RISE = 0.008;
@@ -95,7 +45,7 @@ export function measureOffset(samples: Float32Array, sampleRate: number, expecte
   return { ok: true, offsetSeconds };
 }
 
-export const OFFSET_LIMIT_MS = 200;
+export const OFFSET_LIMIT_MS = 400;
 export const OFFSET_STEP_MS = 5;
 export const toOffsetMs = (seconds: number) => Math.max(-OFFSET_LIMIT_MS, Math.min(OFFSET_LIMIT_MS, Math.round((seconds * 1000) / OFFSET_STEP_MS) * OFFSET_STEP_MS));
 

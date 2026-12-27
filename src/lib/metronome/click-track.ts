@@ -1,4 +1,4 @@
-import { cancelClicks, createPlaybackContext, HORIZON_SECONDS, PUMP_MS, resumeContext, scheduleClick, ScreenHold, setBusSilent, type Click } from "./click-sound";
+import { cancelClicks, createPlaybackContext, HORIZON_SECONDS, PUMP_MS, resumeContext, scheduleClick, ScreenHold, type Click } from "./click-sound";
 import { nextClickAfterChange } from "./tempo";
 
 type Options = {
@@ -14,6 +14,7 @@ export class ClickTrack {
   private readonly screen = new ScreenHold();
   private context: AudioContext | null = null;
   private output: GainNode | null = null;
+  private copy: AudioNode | null = null;
   private clicks: Click[] = [];
   private nextClick = 0;
   private bpm = 0;
@@ -70,9 +71,11 @@ export class ClickTrack {
     this.pump();
   }
 
-  /** The beat carries on, without a sound. */
-  setSilent(silent: boolean) {
-    if (this.output) setBusSilent(this.output, silent);
+  /** Sends a copy of the clicks to `node`, or stops doing so. */
+  copyTo(node: AudioNode | null) {
+    if (this.copy) this.output?.disconnect(this.copy);
+    if (node) this.output?.connect(node);
+    this.copy = node;
   }
 
   stop() {
