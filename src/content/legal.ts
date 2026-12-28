@@ -10,7 +10,7 @@ export const LEGAL_ADDRESS_LINE =
   "Registered in England & Wales, Company No. 16656420. Registered office address available on request.";
 /** When the Terms and Refund Policy were changed to describe free membership. */
 const FREE_TERMS_UPDATED = "27 December 2026";
-const PRIVACY_LAST_UPDATED = "27 December 2026";
+const PRIVACY_LAST_UPDATED = "28 December 2026";
 export const LEGAL_EFFECTIVE_DATE = "17 May 2026";
 
 export type LegalBlock =
@@ -116,6 +116,7 @@ export const privacyPolicy: LegalDocument = {
             "Practice activity when you are signed in: the drop, when and how long you played, the speeds you used, whether the metronome was on, whether you reached the end, your type of device and browser, how you said it felt, any note you add, and how many times you recorded yourself (never the recordings)",
             "Login times and basic session information",
             "Technical logs (IP address, browser type, device information) used for security and troubleshooting",
+            "A scrambled version of your IP address when you create an account or join the waitlist, used only to stop automated abuse and deleted after 24 hours",
           ],
         },
         { type: "subheading", text: "Recording yourself" },
@@ -236,6 +237,7 @@ export const privacyPolicy: LegalDocument = {
             "**Account data** — while your account is active and for a reasonable period after closure (for example to resolve disputes or meet legal obligations)",
             "**Subscription records** — as required for tax, accounting, and payment disputes",
             "**Download and access logs** — for security and abuse prevention, typically for a limited retention period",
+            "**Scrambled IP addresses** (from sign-up and the waitlist) — 24 hours",
             "**Practice activity** — while your account is active; it is deleted when your account is deleted",
             "**Support emails** — as long as needed to handle your request and our records",
           ],

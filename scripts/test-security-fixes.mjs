@@ -22,6 +22,14 @@ test("one address cannot create accounts without limit", () => {
   const route = read("src/app/api/join/create-account/route.ts");
   const limit = route.indexOf('withinAddressLimit(request, "sign_up_attempt"');
   assert.ok(limit > 0 && limit < route.indexOf("createUser("));
+  assert.match(route, /SIGN_UPS_PER_HOUR = 200;/);
+});
+
+test("scrambled addresses are deleted after 24 hours, as the privacy page says", () => {
+  const job = read("supabase/migrations/20261228010000_delete_address_hashes.sql");
+  assert.match(job, /DELETE FROM public\.audit_events WHERE entity_type = 'address' AND action IN \('sign_up_attempt', 'waitlist_attempt'\) AND created_at < now\(\) - interval '24 hours'/);
+  assert.match(read("src/lib/security/address-limit.ts"), /entity_type: "address"/);
+  assert.match(read("src/content/legal.ts"), /scrambled version of your IP address[^"]*deleted after 24 hours/);
 });
 
 test("the waitlist refuses oversized and odd entries, is limited, and keeps existing entries", async () => {
